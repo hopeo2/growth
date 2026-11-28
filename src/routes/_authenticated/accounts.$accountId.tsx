@@ -27,7 +27,10 @@ import {
 	updateAccountCredentialsFn,
 	updateAccountFn,
 } from "@/functions/accounts.functions";
-import { listAccountJobsFn } from "@/functions/jobs.functions";
+import {
+	getWorkerPresenceFn,
+	listAccountJobsFn,
+} from "@/functions/jobs.functions";
 import { useMutationAction } from "@/lib/use-mutation";
 import {
 	formatDateTime,
@@ -38,18 +41,19 @@ import {
 
 export const Route = createFileRoute("/_authenticated/accounts/$accountId")({
 	loader: async ({ params }) => {
-		const [account, jobs] = await Promise.all([
+		const [account, jobs, workerPresence] = await Promise.all([
 			getAccountFn({ data: { accountId: params.accountId } }),
 			listAccountJobsFn({ data: { accountId: params.accountId } }),
+			getWorkerPresenceFn(),
 		]);
 		if (!account) throw notFound();
-		return { account, jobs };
+		return { account, jobs, workerPresence };
 	},
 	component: AccountDetailPage,
 });
 
 function AccountDetailPage() {
-	const { account, jobs } = Route.useLoaderData();
+	const { account, jobs, workerPresence } = Route.useLoaderData();
 	const router = useRouter();
 	const updateAccount = useServerFn(updateAccountFn);
 	const updateCredentials = useServerFn(updateAccountCredentialsFn);
@@ -57,6 +61,9 @@ function AccountDetailPage() {
 	const { pending, error, run } = useMutationAction();
 	const [password, setPassword] = useState("");
 	const [proxy, setProxy] = useState(account.proxyUrl ?? "");
+
+	const queuedJobs = jobs.filter((job) => job.status === "queued").length;
+	const waitingForWorker = queuedJobs > 0 && workerPresence.online === 0;
 
 	async function handlePassword(event: FormEvent) {
 		event.preventDefault();
@@ -138,6 +145,16 @@ function AccountDetailPage() {
 			/>
 
 			{error ? <Alert>{error}</Alert> : null}
+			{waitingForWorker ? (
+				<Alert tone="info">
+					{queuedJobs === 1 ? "1 job is" : `${queuedJobs} jobs are`} queued, but
+					no worker is online to run them. Start the worker with{" "}
+					<code className="rounded bg-white/60 px-1 py-0.5 font-mono text-xs">
+						npm run worker
+					</code>
+					— see <code className="font-mono text-xs">worker/README.md</code>.
+				</Alert>
+			) : null}
 			{account.lastError ? (
 				<Alert tone="warning">Last error: {account.lastError}</Alert>
 			) : null}

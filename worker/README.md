@@ -42,11 +42,15 @@ shared `CREDENTIALS_ENCRYPTION_KEY`.
 
    ```bash
    cd /opt/growly            # wherever the repo lives
+   npm run worker:install    # venv + InstaPy + worker deps
+   ```
+
+   It is equivalent to:
+
+   ```bash
    python3 -m venv .venv
-   source .venv/bin/activate
-   pip install --upgrade pip
-   pip install -r instapy-00/requirements.txt
-   pip install -r worker/requirements.txt
+   .venv/bin/pip install --upgrade pip
+   .venv/bin/pip install -r instapy-00/requirements.txt -r worker/requirements.txt
    ```
 
 3. **Configure** — the worker reads the same `.env` as the web app, plus a few
@@ -81,7 +85,8 @@ InstaPy only supports **HTTP(S)** proxies. If you only have a SOCKS proxy, run
 ## Run
 
 ```bash
-source .venv/bin/activate
+npm run worker
+# or, after `source .venv/bin/activate`:
 python -m worker
 ```
 

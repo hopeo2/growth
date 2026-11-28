@@ -65,11 +65,12 @@ npm run db:setup              # starts local Postgres + creates the tables
 npm run dev                   # http://localhost:3000
 
 # 2. Worker (second terminal)
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r instapy-00/requirements.txt
-pip install -r worker/requirements.txt
-python -m worker
+npm run worker:install        # creates .venv and installs InstaPy + worker deps
+npm run worker                # polls the app and runs queued jobs
 ```
+
+Nothing runs until the worker is up: jobs simply sit in **Queued**. The
+account page shows a banner when jobs are waiting and no worker is online.
 
 Sign up, then add an account under **Accounts**. Emails listed in `ADMIN_EMAILS`
 are promoted to admin on signup.
@@ -90,6 +91,8 @@ Stop the database with `npm run db:local:stop`; start it again with
 | `npm run db:local:start` / `db:local:stop` | Start / stop the local Postgres cluster |
 | `npm run db:ui` | Browser UI for the database at http://localhost:4984 |
 | `npm run db:sql` | Terminal SQL console (no `psql` needed) |
+| `npm run worker:install` | Create `.venv` and install the worker's Python deps |
+| `npm run worker` | Run the automation worker (claims queued jobs) |
 | `npm run db:generate` / `db:migrate` | Versioned migrations |
 
 ## Environment

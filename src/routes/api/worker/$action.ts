@@ -104,7 +104,9 @@ export const Route = createFileRoute("/api/worker/$action")({
 								concurrency: asNumber(body.concurrency) ?? 1,
 							},
 							{
-								status: (body.status as "online" | "idle" | "busy") ?? "online",
+								status:
+									(body.status as "online" | "idle" | "busy" | "offline") ??
+									"online",
 								currentJobId:
 									typeof body.currentJobId === "string"
 										? body.currentJobId

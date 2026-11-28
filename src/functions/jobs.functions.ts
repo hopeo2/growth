@@ -3,6 +3,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { authMiddleware } from "@/lib/auth-middleware";
 import { accountIdSchema, enqueueJobSchema, jobIdSchema } from "@/lib/schemas";
 import * as jobService from "@/server/jobs.server";
+import * as workerService from "@/server/workers.server";
 
 export const enqueueJobFn = createServerFn({ method: "POST" })
 	.middleware([authMiddleware])
@@ -29,6 +30,14 @@ export const listAccountJobsFn = createServerFn({ method: "GET" })
 	.handler(async ({ data, context }) =>
 		jobService.listJobsForAccount(context.profile.id, data.accountId),
 	);
+
+/**
+ * Whether any automation worker is currently polling. Queued jobs cannot move
+ * without one, so the UI uses this to explain why nothing is running.
+ */
+export const getWorkerPresenceFn = createServerFn({ method: "GET" })
+	.middleware([authMiddleware])
+	.handler(async () => workerService.getWorkerPresence());
 
 export const cancelJobFn = createServerFn({ method: "POST" })
 	.middleware([authMiddleware])

@@ -9,6 +9,9 @@
 # HTTP client used to talk to /api/worker/*
 requests>=2.31
 
+# InstaPy imports bs4 at module load but its requirements file omits it.
+beautifulsoup4>=4.12
+
 # AES-256-GCM, matching the web app's crypto.server.ts
 cryptography>=42.0
 

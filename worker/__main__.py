@@ -96,6 +96,11 @@ def main() -> int:
             except ApiError as api_exc:
                 logger.error("Could not report failure for %s: %s", job_id, api_exc)
 
+    try:
+        api.heartbeat(status="offline")
+    except ApiError as exc:
+        logger.warning("Could not mark worker offline: %s", exc)
+
     logger.info("Worker stopped")
     return 0
 
