@@ -21,6 +21,7 @@
     "db:local:reset": "node scripts/pg-local.mjs reset",
     "db:setup": "node scripts/pg-local.mjs start && drizzle-kit push",
     "db:sql": "node scripts/sql.mjs",
+    "db:ui": "node scripts/db-ui.mjs",
     "db:generate": "drizzle-kit generate",
     "db:push": "drizzle-kit push",
     "db:migrate": "drizzle-kit migrate",

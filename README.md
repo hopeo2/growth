@@ -88,6 +88,8 @@ Stop the database with `npm run db:local:stop`; start it again with
 | `npm run check` | Biome lint + format check |
 | `npm run db:setup` | Start local Postgres + push the schema |
 | `npm run db:local:start` / `db:local:stop` | Start / stop the local Postgres cluster |
+| `npm run db:ui` | Browser UI for the database at http://localhost:4984 |
+| `npm run db:sql` | Terminal SQL console (no `psql` needed) |
 | `npm run db:generate` / `db:migrate` | Versioned migrations |
 
 ## Environment
