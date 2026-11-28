@@ -79,16 +79,17 @@ export const workerStatusEnum = pgEnum("worker_status", [
 /* ------------------------------------------------------------------ */
 
 /**
- * Mirror of Supabase `auth.users`. The `id` matches `auth.users.id`; the
- * foreign key and the signup trigger that populates this table are created by
- * `supabase/policies.sql`.
+ * A Growly user account. Authentication is handled locally (see
+ * `src/lib/session.server.ts`), so this table owns the password hash.
  */
 export const profiles = pgTable(
 	"profiles",
 	{
-		id: uuid("id").primaryKey(),
+		id: uuid("id").primaryKey().defaultRandom(),
 		email: text("email").notNull(),
 		displayName: text("display_name"),
+		/** scrypt hash produced by `hashPassword()` in `password.server.ts`. */
+		passwordHash: text("password_hash"),
 		role: userRoleEnum("role").notNull().default("user"),
 		status: userStatusEnum("status").notNull().default("active"),
 		createdAt: timestamp("created_at", { withTimezone: true })
@@ -100,6 +101,33 @@ export const profiles = pgTable(
 		lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
 	},
 	(table) => [uniqueIndex("profiles_email_key").on(table.email)],
+);
+
+/**
+ * Server-side login sessions. The raw token lives only in the `growly_session`
+ * cookie; we persist its SHA-256 hash so a database leak cannot be replayed.
+ */
+export const sessions = pgTable(
+	"sessions",
+	{
+		id: uuid("id").primaryKey().defaultRandom(),
+		userId: uuid("user_id")
+			.notNull()
+			.references(() => profiles.id, { onDelete: "cascade" }),
+		tokenHash: text("token_hash").notNull(),
+		userAgent: text("user_agent"),
+		createdAt: timestamp("created_at", { withTimezone: true })
+			.notNull()
+			.defaultNow(),
+		lastUsedAt: timestamp("last_used_at", { withTimezone: true })
+			.notNull()
+			.defaultNow(),
+		expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+	},
+	(table) => [
+		uniqueIndex("sessions_token_hash_key").on(table.tokenHash),
+		index("sessions_user_idx").on(table.userId),
+	],
 );
 
 export const instagramAccounts = pgTable(
@@ -388,6 +416,7 @@ export const workers = pgTable(
 /* ------------------------------------------------------------------ */
 
 export type Profile = typeof profiles.$inferSelect;
+export type Session = typeof sessions.$inferSelect;
 export type InstagramAccount = typeof instagramAccounts.$inferSelect;
 export type GrowthSettings = typeof growthSettings.$inferSelect;
 export type Target = typeof targets.$inferSelect;

@@ -8,7 +8,7 @@ account, and streams activity back to the app.
 web app (TanStack Start)  ──/api/worker/*──►  worker (this package)
         ▲                                          │
         └──────────── jobs / activity_logs ────────┘
-                    (Postgres via Supabase)
+                    (local Postgres)
 ```
 
 The worker never talks to Postgres directly: everything goes through the

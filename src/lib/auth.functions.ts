@@ -1,7 +1,35 @@
 import { createServerFn } from "@tanstack/react-start";
+import { z } from "zod";
+
 import { getServiceSettings } from "@/server/service.server";
-import { ensureProfile, toSessionUser } from "./auth.server";
-import { createSupabaseServerClient } from "./supabase/server";
+import {
+	authenticateUser,
+	getAuthenticatedProfile,
+	registerUser,
+	toSessionUser,
+} from "./auth.server";
+import { destroyUserSession } from "./session.server";
+
+const emailField = z
+	.string()
+	.trim()
+	.min(3, "Email is required")
+	.max(255)
+	.email("Enter a valid email address");
+
+const registerSchema = z.object({
+	email: emailField,
+	password: z
+		.string()
+		.min(8, "Password must be at least 8 characters")
+		.max(200),
+	displayName: z.string().trim().max(120).optional(),
+});
+
+const loginSchema = z.object({
+	email: emailField,
+	password: z.string().min(1, "Password is required").max(200),
+});
 
 /**
  * Returns the current session user (or null) as a plain, serializable object.
@@ -10,18 +38,11 @@ import { createSupabaseServerClient } from "./supabase/server";
 export const getCurrentUser = createServerFn({ method: "GET" }).handler(
 	async () => {
 		try {
-			const supabase = createSupabaseServerClient();
-			const {
-				data: { user },
-			} = await supabase.auth.getUser();
-			if (!user) return null;
-
-			const profile = await ensureProfile(user);
-			if (profile.status === "suspended") return null;
-
+			const profile = await getAuthenticatedProfile();
+			if (!profile) return null;
 			return toSessionUser(profile);
 		} catch {
-			// Missing config or an expired/invalid session should not crash SSR.
+			// Missing config or a database hiccup should not crash SSR.
 			return null;
 		}
 	},
@@ -44,5 +65,33 @@ export const getPublicConfig = createServerFn({ method: "GET" }).handler(
 				maxAccountsPerUser: 3,
 			};
 		}
+	},
+);
+
+/** Create a local account and log in. */
+export const signUpFn = createServerFn({ method: "POST" })
+	.validator(registerSchema)
+	.handler(async ({ data }) => {
+		const settings = await getServiceSettings();
+		if (!settings.registrationOpen) {
+			throw new Error("Registration is currently closed.");
+		}
+		const profile = await registerUser(data);
+		return toSessionUser(profile);
+	});
+
+/** Verify credentials and log in. */
+export const signInFn = createServerFn({ method: "POST" })
+	.validator(loginSchema)
+	.handler(async ({ data }) => {
+		const profile = await authenticateUser(data.email, data.password);
+		return toSessionUser(profile);
+	});
+
+/** Destroy the current session. */
+export const signOutFn = createServerFn({ method: "POST" }).handler(
+	async () => {
+		await destroyUserSession();
+		return { ok: true };
 	},
 );

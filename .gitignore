@@ -24,6 +24,9 @@ __pycache__/
 venv/
 worker/*.log
 
+# Local Postgres cluster (scripts/pg-local.mjs)
+.pgdata/
+
 # InstaPy runtime state (logs, sqlite db, session cookies)
 instapy-00/logs/
 instapy-00/db/

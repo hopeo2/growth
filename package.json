@@ -15,6 +15,11 @@
     "start": "node .output/server/index.mjs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
+    "db:local:start": "node scripts/pg-local.mjs start",
+    "db:local:stop": "node scripts/pg-local.mjs stop",
+    "db:local:status": "node scripts/pg-local.mjs status",
+    "db:local:reset": "node scripts/pg-local.mjs reset",
+    "db:setup": "node scripts/pg-local.mjs start && drizzle-kit push",
     "db:generate": "drizzle-kit generate",
     "db:push": "drizzle-kit push",
     "db:migrate": "drizzle-kit migrate",
@@ -24,8 +29,6 @@
     "check": "biome check"
   },
   "dependencies": {
-    "@supabase/ssr": "^0.12.7",
-    "@supabase/supabase-js": "^2.119.2",
     "@tailwindcss/vite": "^4.1.18",
     "@tanstack/react-devtools": "0.10.15",
     "@tanstack/react-router": "1.170.46",
@@ -45,7 +48,9 @@
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^6.0.1",
+    "dotenv": "^18.0.10",
     "drizzle-kit": "^0.31.11",
+    "embedded-postgres": "^17.12.0-beta.19",
     "nitro": "npm:nitro-nightly@latest",
     "typescript": "^6.0.2",
     "vite": "^8.0.0"

@@ -1,7 +1,6 @@
 import { createMiddleware } from "@tanstack/react-start";
 
-import { ensureProfile } from "./auth.server";
-import { createSupabaseServerClient } from "./supabase/server";
+import { getAuthenticatedProfile } from "./auth.server";
 
 /**
  * Server-function middlewares live in this module (not in a `*.server.*` file)
@@ -14,22 +13,20 @@ import { createSupabaseServerClient } from "./supabase/server";
 /** Require an authenticated, non-suspended user. */
 export const authMiddleware = createMiddleware({ type: "function" }).server(
 	async ({ next }) => {
-		const supabase = createSupabaseServerClient();
-		const {
-			data: { user },
-			error,
-		} = await supabase.auth.getUser();
-
-		if (error || !user) {
+		const profile = await getAuthenticatedProfile();
+		if (!profile) {
 			throw new Error("Unauthorized");
 		}
-
-		const profile = await ensureProfile(user);
-		if (profile.status === "suspended") {
+		if (profile.status !== "active") {
 			throw new Error("This account has been suspended");
 		}
 
-		return next({ context: { user, profile } });
+		return next({
+			context: {
+				user: { id: profile.id, email: profile.email },
+				profile,
+			},
+		});
 	},
 );
 

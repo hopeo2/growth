@@ -1,6 +1,8 @@
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 
 import { getDb, type Profile, profiles } from "@/db";
+import { hashPassword, verifyPassword } from "./password.server";
+import { createUserSession, getUserSession } from "./session.server";
 
 export interface SessionUser {
 	id: string;
@@ -27,68 +29,97 @@ function adminEmails(): string[] {
 		.filter(Boolean);
 }
 
-/**
- * Fetch (or lazily create) the profile row that mirrors a Supabase auth user.
- * This also self-heals accounts created before the DB trigger existed and
- * promotes emails listed in `ADMIN_EMAILS`.
- */
-export async function ensureProfile(user: {
-	id: string;
-	email?: string | null;
-	user_metadata?: Record<string, unknown> | null;
-}): Promise<Profile> {
-	const db = getDb();
-	const email = (user.email ?? "").toLowerCase();
+export interface RegisterInput {
+	email: string;
+	password: string;
+	displayName?: string;
+}
 
-	let profile = await db.query.profiles.findFirst({
-		where: eq(profiles.id, user.id),
+/** Create a local user account and start a session for it. */
+export async function registerUser(input: RegisterInput): Promise<Profile> {
+	const db = getDb();
+	const email = input.email.trim().toLowerCase();
+
+	const existing = await db.query.profiles.findFirst({
+		where: eq(profiles.email, email),
+	});
+	if (existing) {
+		throw new Error("An account with that email already exists.");
+	}
+
+	const inserted = await db
+		.insert(profiles)
+		.values({
+			email,
+			displayName: input.displayName?.trim() || null,
+			passwordHash: hashPassword(input.password),
+			role: adminEmails().includes(email) ? "admin" : "user",
+		})
+		.returning();
+
+	const profile = inserted[0];
+	if (!profile) {
+		throw new Error("Could not create the account.");
+	}
+
+	await createUserSession(profile.id);
+	return profile;
+}
+
+/** Verify credentials and start a session. Throws on failure. */
+export async function authenticateUser(
+	email: string,
+	password: string,
+): Promise<Profile> {
+	const db = getDb();
+	const profile = await db.query.profiles.findFirst({
+		where: eq(profiles.email, email.trim().toLowerCase()),
 	});
 
-	if (!profile) {
-		const displayName =
-			(user.user_metadata?.display_name as string | undefined) ?? null;
-		const shouldBeAdmin = adminEmails().includes(email);
-		await db
-			.insert(profiles)
-			.values({
-				id: user.id,
-				email,
-				displayName,
-				role: shouldBeAdmin ? "admin" : "user",
-			})
-			.onConflictDoNothing();
-		profile = await db.query.profiles.findFirst({
-			where: eq(profiles.id, user.id),
-		});
+	if (!profile || !verifyPassword(password, profile.passwordHash)) {
+		throw new Error("Invalid email or password.");
+	}
+	if (profile.status === "suspended") {
+		throw new Error("This account has been suspended.");
 	}
 
-	if (!profile) {
-		throw new Error("Could not load or create the user profile");
-	}
+	const synced = await syncAdminRole(profile);
+	await createUserSession(synced.id);
+	return synced;
+}
 
-	if (profile.email !== email && email) {
-		await db
-			.update(profiles)
-			.set({ email, updatedAt: new Date() })
-			.where(eq(profiles.id, user.id));
-		profile = { ...profile, email };
+/** Promote an account whose email is listed in `ADMIN_EMAILS`. */
+export async function syncAdminRole(profile: Profile): Promise<Profile> {
+	if (profile.role === "admin" || !adminEmails().includes(profile.email)) {
+		return profile;
 	}
-
-	if (profile.role !== "admin" && adminEmails().includes(profile.email)) {
-		await db
-			.update(profiles)
-			.set({ role: "admin", updatedAt: new Date() })
-			.where(eq(profiles.id, user.id));
-		profile = { ...profile, role: "admin" };
-	}
-
-	// Throttled presence update (at most once every 5 minutes).
+	const db = getDb();
 	await db
 		.update(profiles)
-		.set({ lastSeenAt: new Date() })
-		.where(
-			sql`${profiles.id} = ${user.id} and (${profiles.lastSeenAt} is null or ${profiles.lastSeenAt} < now() - interval '5 minutes')`,
-		);
+		.set({ role: "admin", updatedAt: new Date() })
+		.where(eq(profiles.id, profile.id));
+	return { ...profile, role: "admin" };
+}
 
-	return profile;
+/**
+ * Resolve the signed-in profile (admin role kept in sync) or `null`.
+ * Used by the auth middleware and the `getCurrentUser` server function.
+ */
+export async function getAuthenticatedProfile(): Promise<Profile | null> {
+	const profile = await getUserSession();
+	if (!profile) return null;
+
+	// Throttled presence update (at most once every 5 minutes).
+	if (
+		!profile.lastSeenAt ||
+		Date.now() - profile.lastSeenAt.getTime() > 5 * 60 * 1000
+	) {
+		const db = getDb();
+		await db
+			.update(profiles)
+			.set({ lastSeenAt: new Date() })
+			.where(eq(profiles.id, profile.id));
+	}
+
+	return syncAdminRole(profile);
 }

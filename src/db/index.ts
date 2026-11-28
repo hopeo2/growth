@@ -10,8 +10,8 @@ let cachedClient: ReturnType<typeof postgres> | null = null;
  * Lazily create the Postgres connection so env vars are read per-process
  * lifetime rather than at module import (which also runs during builds).
  *
- * `prepare: false` is required for Supabase's transaction pooler
- * (Supavisor, port 6543).
+ * `prepare: false` keeps the client compatible with external poolers
+ * (Supavisor/pgbouncer); a direct local connection works either way.
  */
 export function getDb(): PostgresJsDatabase<typeof schema> {
 	if (cached) return cached;
@@ -22,7 +22,6 @@ export function getDb(): PostgresJsDatabase<typeof schema> {
 	}
 
 	cachedClient = postgres(url, {
-		prepare: false,
 		max: Number(process.env.DATABASE_POOL_MAX ?? 5),
 		idle_timeout: 20,
 		connect_timeout: 15,

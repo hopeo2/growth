@@ -7,8 +7,7 @@ import {
 import { type FormEvent, useState } from "react";
 
 import { Alert, Button, Field, Input } from "@/components/ui";
-import { getPublicConfig } from "@/lib/auth.functions";
-import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { getPublicConfig, signUpFn } from "@/lib/auth.functions";
 import { errorMessage } from "@/lib/utils";
 
 export const Route = createFileRoute("/signup")({
@@ -28,31 +27,16 @@ function SignupPage() {
 	const [email, setEmail] = useState("");
 	const [password, setPassword] = useState("");
 	const [error, setError] = useState<string | null>(null);
-	const [notice, setNotice] = useState<string | null>(null);
 	const [loading, setLoading] = useState(false);
 
 	async function handleSubmit(event: FormEvent) {
 		event.preventDefault();
 		setError(null);
-		setNotice(null);
 		setLoading(true);
 		try {
-			const supabase = createSupabaseBrowserClient();
-			const { data, error: signUpError } = await supabase.auth.signUp({
-				email,
-				password,
-				options: { data: { display_name: displayName } },
-			});
-			if (signUpError) throw new Error(signUpError.message);
-
-			if (data.session) {
-				await router.invalidate();
-				await router.navigate({ to: "/dashboard" });
-				return;
-			}
-			setNotice(
-				"Account created. Check your inbox to confirm your email address, then log in.",
-			);
+			await signUpFn({ data: { email, password, displayName } });
+			await router.invalidate();
+			await router.navigate({ to: "/dashboard" });
 		} catch (caught) {
 			setError(errorMessage(caught));
 		} finally {
@@ -85,7 +69,6 @@ function SignupPage() {
 					) : (
 						<form onSubmit={handleSubmit} className="mt-5 space-y-4">
 							{error ? <Alert>{error}</Alert> : null}
-							{notice ? <Alert tone="success">{notice}</Alert> : null}
 							<Field label="Name">
 								<Input
 									required

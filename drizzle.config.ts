@@ -1,4 +1,8 @@
-import { defineConfig } from 'drizzle-kit'
+import { config } from "dotenv";
+import { defineConfig } from "drizzle-kit";
+
+// drizzle-kit does not read `.env` on its own (unlike the Nitro app runtime).
+config({ quiet: true });
 
 export default defineConfig({
   schema: './src/db/schema.ts',
@@ -7,8 +11,6 @@ export default defineConfig({
   dbCredentials: {
     url: process.env.DATABASE_URL ?? '',
   },
-  // The `auth` schema is managed by Supabase; only own the `public` schema.
   schemaFilter: ['public'],
   verbose: true,
-  strict: true,
 })

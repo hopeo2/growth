@@ -16,14 +16,14 @@ Three parts:
 ## Stack
 
 - **Web**: [TanStack Start](https://tanstack.com/start) (React 19, Vite, Tailwind v4, TypeScript)
-- **Data + Auth**: [Supabase](https://supabase.com) (Postgres + GoTrue), accessed with [Drizzle ORM](https://orm.drizzle.team)
+- **Data + Auth**: a local Postgres (embedded, no server install needed) with [Drizzle ORM](https://orm.drizzle.team); accounts and sessions are handled in-app
 - **Queue**: the Postgres `jobs` table using `SELECT … FOR UPDATE SKIP LOCKED` — no Redis, no cron
 - **Worker**: Python + [InstaPy](https://github.com/InstaPy/InstaPy) in headless Firefox
 
 ## How it fits together
 
 ```
-browser ─► TanStack Start server fns ─► Postgres (Supabase)
+browser ─► TanStack Start server fns ─► Postgres (local)
                     │                        ▲
                     │ enqueue job            │ claim / progress / events
                     ▼                        │
@@ -41,27 +41,27 @@ the worker (`worker/crypto.py`), which shares the wire format
 ```
 src/
   db/            Drizzle schema, types, lazy connection
-  lib/           env, crypto, Supabase clients, auth helpers, middleware
+  lib/           env, crypto, auth (sessions/passwords), middleware
   server/        server-only services (accounts, settings, targets, jobs, …)
   functions/     createServerFn RPC wrappers used by routes
   routes/        file-based routes (user panel, admin panel, worker API)
   components/    UI primitives, charts, app shell
+scripts/         local Postgres launcher (scripts/pg-local.mjs)
 worker/          Python InstaPy worker (see worker/README.md)
-supabase/        Auth linkage, trigger, RLS, seed (see supabase/README.md)
 instapy-00/      vendored InstaPy checkout
 .githooks/       secret-scan pre-commit
 ```
 
 ## Quickstart (local)
 
-Prerequisites: Node 22+, Python 3.11+, Firefox + geckodriver, a Supabase project.
+Prerequisites: Node 22+, Python 3.11+, Firefox + geckodriver. No database
+server to install — `db:setup` starts a self-contained Postgres.
 
 ```bash
 # 1. Web app
-cp .env.example .env          # fill in Supabase keys + secrets
+cp .env.example .env          # fill in the two secrets (and your admin email)
 npm install
-npm run db:push               # create tables in Supabase
-# then run supabase/policies.sql in the Supabase SQL editor
+npm run db:setup              # starts local Postgres + creates the tables
 npm run dev                   # http://localhost:3000
 
 # 2. Worker (second terminal)
@@ -72,7 +72,10 @@ python -m worker
 ```
 
 Sign up, then add an account under **Accounts**. Emails listed in `ADMIN_EMAILS`
-are promoted to admin on first login.
+are promoted to admin on signup.
+
+Stop the database with `npm run db:local:stop`; start it again with
+`npm run db:local:start`.
 
 ## Scripts
 
@@ -83,7 +86,8 @@ are promoted to admin on first login.
 | `npm start` | Run the built server |
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run check` | Biome lint + format check |
-| `npm run db:push` | Push the Drizzle schema |
+| `npm run db:setup` | Start local Postgres + push the schema |
+| `npm run db:local:start` / `db:local:stop` | Start / stop the local Postgres cluster |
 | `npm run db:generate` / `db:migrate` | Versioned migrations |
 
 ## Environment
@@ -92,10 +96,7 @@ All variables are documented in [`.env.example`](./.env.example). The essentials
 
 | Variable | Used by | Notes |
 | --- | --- | --- |
-| `DATABASE_URL` | web | Supabase pooler connection string |
-| `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` | browser | bundled at build time |
-| `SUPABASE_URL` / `SUPABASE_ANON_KEY` | web | server fallback to the `VITE_*` values |
-| `SUPABASE_SERVICE_ROLE_KEY` | web | server-only, never ship to the browser |
+| `DATABASE_URL` | web | local Postgres connection string |
 | `CREDENTIALS_ENCRYPTION_KEY` | web + worker | base64 of 32 random bytes |
 | `WORKER_API_TOKEN` | web + worker | bearer token for `/api/worker/*` |
 | `APP_ORIGIN` | web + worker | public origin / worker API base |
@@ -104,7 +105,6 @@ All variables are documented in [`.env.example`](./.env.example). The essentials
 ## Documentation
 
 - [`worker/README.md`](./worker/README.md) — the automation worker
-- [`supabase/README.md`](./supabase/README.md) — schema, trigger, RLS
 
 ## License
 

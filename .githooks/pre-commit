@@ -23,6 +23,9 @@ fi
 printf '%s\n' "$staged" | grep -qx '.env.example' || exit 0
 
 added=$(git diff --cached -U0 -- .env.example | grep '^+' || true)
+# The documented local-only default (postgres:postgres@localhost) is not a
+# secret; ignore it so `cp .env.example .env` works out of the box.
+added=$(printf '%s\n' "$added" | grep -v 'postgresql://postgres:postgres@localhost' || true)
 if printf '%s\n' "$added" | grep -Eq 'sb_secret_[A-Za-z0-9_-]{10,}|sb_publishable_[A-Za-z0-9_-]{10,}|postgresql://[^<[:space:]]+:[^<[:space:]@]+@|CREDENTIALS_ENCRYPTION_KEY="[A-Za-z0-9+/=]{20,}"|WORKER_API_TOKEN="[a-f0-9]{32,}"'; then
   echo "pre-commit: real secret values detected in .env.example" >&2
   echo "Put them in .env instead, then restore the template:" >&2

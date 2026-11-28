@@ -1,8 +1,7 @@
 import { Link, useRouter, useRouterState } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
-
+import { signOutFn } from "@/lib/auth.functions";
 import type { SessionUser } from "@/lib/auth.server";
-import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { cn, initials } from "@/lib/utils";
 
 const ICON_PATHS: Record<string, string> = {
@@ -122,8 +121,7 @@ export function AppShell({
 		to === "/admin" ? pathname === "/admin" : pathname.startsWith(to);
 
 	async function handleLogout() {
-		const supabase = createSupabaseBrowserClient();
-		await supabase.auth.signOut();
+		await signOutFn();
 		await router.invalidate();
 		await router.navigate({ to: "/login" });
 	}

@@ -7,7 +7,7 @@ import {
 import { type FormEvent, useState } from "react";
 
 import { Alert, Button, Field, Input } from "@/components/ui";
-import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { signInFn } from "@/lib/auth.functions";
 import { errorMessage } from "@/lib/utils";
 
 function sanitizeRedirect(value: unknown): string {
@@ -47,12 +47,7 @@ function LoginPage() {
 		setError(null);
 		setLoading(true);
 		try {
-			const supabase = createSupabaseBrowserClient();
-			const { error: signInError } = await supabase.auth.signInWithPassword({
-				email,
-				password,
-			});
-			if (signInError) throw new Error(signInError.message);
+			await signInFn({ data: { email, password } });
 			await router.invalidate();
 			await router.navigate({ to: redirectTo });
 		} catch (caught) {
