@@ -21,7 +21,7 @@ from types import FrameType
 
 from .api import ApiError, WorkerApi
 from .config import load_config
-from .runner import JobRunner
+from .runner import JobDeferred, JobRunner
 
 logging.basicConfig(
     level=logging.INFO,
@@ -89,6 +89,10 @@ def main() -> int:
             report = runner.run(job, account)
             api.complete(job_id, report)
             logger.info("Job %s completed: %s", job_id, report.get("stats"))
+        except JobDeferred as exc:
+            # The worker already recorded the job's next state (e.g. a security
+            # check waiting on the user); leave it alone.
+            logger.info("Job %s deferred: %s", job_id, exc)
         except Exception as exc:  # noqa: BLE001 - report any failure and continue
             logger.exception("Job %s failed", job_id)
             try:

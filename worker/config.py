@@ -43,6 +43,7 @@ class Config:
     headless: bool
     version: str
     default_proxy: str | None
+    code_timeout_seconds: float
 
 
 def load_config() -> Config:
@@ -70,4 +71,7 @@ def load_config() -> Config:
         in {"1", "true", "yes", "on"},
         version="0.1.0",
         default_proxy=(os.getenv("WORKER_DEFAULT_PROXY") or "").strip() or None,
+        code_timeout_seconds=float(
+            os.getenv("WORKER_CODE_TIMEOUT_SECONDS", "900")
+        ),
     )

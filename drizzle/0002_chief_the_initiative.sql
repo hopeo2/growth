@@ -1,0 +1,1 @@
+ALTER TYPE "public"."job_status" ADD VALUE 'security_check' BEFORE 'succeeded';

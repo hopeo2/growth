@@ -227,6 +227,8 @@ const BADGE_VARIANTS: Record<string, string> = {
 	running: "bg-blue-50 text-blue-700 ring-blue-600/20",
 	busy: "bg-blue-50 text-blue-700 ring-blue-600/20",
 	queued: "bg-amber-50 text-amber-700 ring-amber-600/20",
+	awaiting_code: "bg-amber-50 text-amber-700 ring-amber-600/20",
+	security_check: "bg-amber-50 text-amber-700 ring-amber-600/20",
 	pending: "bg-amber-50 text-amber-700 ring-amber-600/20",
 	paused: "bg-zinc-100 text-zinc-600 ring-zinc-500/20",
 	canceled: "bg-zinc-100 text-zinc-600 ring-zinc-500/20",

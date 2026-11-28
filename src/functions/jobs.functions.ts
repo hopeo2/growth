@@ -1,7 +1,12 @@
 import { createServerFn } from "@tanstack/react-start";
 
 import { authMiddleware } from "@/lib/auth-middleware";
-import { accountIdSchema, enqueueJobSchema, jobIdSchema } from "@/lib/schemas";
+import {
+	accountIdSchema,
+	enqueueJobSchema,
+	jobIdSchema,
+	submitVerificationCodeSchema,
+} from "@/lib/schemas";
 import * as jobService from "@/server/jobs.server";
 import * as workerService from "@/server/workers.server";
 
@@ -44,5 +49,19 @@ export const cancelJobFn = createServerFn({ method: "POST" })
 	.validator(jobIdSchema)
 	.handler(async ({ data, context }) => {
 		await jobService.cancelJob(context.profile.id, data.jobId);
+		return { ok: true };
+	});
+
+/** Send a code the user received from Instagram to the waiting worker. */
+export const submitVerificationCodeFn = createServerFn({ method: "POST" })
+	.middleware([authMiddleware])
+	.validator(submitVerificationCodeSchema)
+	.handler(async ({ data, context }) => {
+		await jobService.submitJobVerification({
+			userId: context.profile.id,
+			accountId: data.accountId,
+			jobId: data.jobId,
+			code: data.code,
+		});
 		return { ok: true };
 	});

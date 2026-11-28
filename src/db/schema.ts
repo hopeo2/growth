@@ -52,6 +52,8 @@ export const jobTypeEnum = pgEnum("job_type", [
 export const jobStatusEnum = pgEnum("job_status", [
 	"queued",
 	"running",
+	"awaiting_code",
+	"security_check",
 	"succeeded",
 	"failed",
 	"canceled",
@@ -291,6 +293,11 @@ export const jobs = pgTable(
 		finishedAt: timestamp("finished_at", { withTimezone: true }),
 		result: jsonb("result").$type<JsonObject>(),
 		error: text("error"),
+		/** Code the user typed in the UI for Instagram's email/2FA challenge. */
+		verificationCode: text("verification_code"),
+		verificationRequestedAt: timestamp("verification_requested_at", {
+			withTimezone: true,
+		}),
 		createdAt: timestamp("created_at", { withTimezone: true })
 			.notNull()
 			.defaultNow(),

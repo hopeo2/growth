@@ -149,6 +149,35 @@ export const Route = createFileRoute("/api/worker/$action")({
 						return Response.json({ job, account: rows[0] ?? null });
 					}
 
+					case "request-code": {
+						const jobId = typeof body.jobId === "string" ? body.jobId : "";
+						if (!jobId) return badRequest("jobId is required");
+						const job = await jobsService.getJobById(jobId);
+						if (!job) return badRequest("Unknown job");
+						await jobsService.requestJobVerification(jobId);
+						return Response.json({ ok: true });
+					}
+
+					case "code": {
+						const jobId = typeof body.jobId === "string" ? body.jobId : "";
+						if (!jobId) return badRequest("jobId is required");
+						const code = await jobsService.readJobVerification(jobId);
+						return Response.json({ code });
+					}
+
+					case "security-check": {
+						const jobId = typeof body.jobId === "string" ? body.jobId : "";
+						if (!jobId) return badRequest("jobId is required");
+						const message =
+							typeof body.message === "string" && body.message
+								? body.message
+								: "Instagram is showing a security check that the worker cannot solve.";
+						const job = await jobsService.getJobById(jobId);
+						if (!job) return badRequest("Unknown job");
+						await jobsService.markJobSecurityCheck(jobId, message);
+						return Response.json({ ok: true });
+					}
+
 					case "progress": {
 						const jobId = typeof body.jobId === "string" ? body.jobId : "";
 						if (!jobId) return badRequest("jobId is required");

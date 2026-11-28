@@ -5,9 +5,10 @@ import {
 	useRouter,
 } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 
 import { RunJobButton } from "@/components/run-job-button";
+import { SecurityCheckCard } from "@/components/security-check-card";
 import {
 	Alert,
 	Badge,
@@ -21,6 +22,7 @@ import {
 	PageHeader,
 	StatCard,
 } from "@/components/ui";
+import { VerificationCodeForm } from "@/components/verification-code-form";
 import {
 	deleteAccountFn,
 	getAccountFn,
@@ -63,7 +65,19 @@ function AccountDetailPage() {
 	const [proxy, setProxy] = useState(account.proxyUrl ?? "");
 
 	const queuedJobs = jobs.filter((job) => job.status === "queued").length;
+	const awaitingJob = jobs.find((job) => job.status === "awaiting_code");
+	const securityJob = jobs.find((job) => job.status === "security_check");
 	const waitingForWorker = queuedJobs > 0 && workerPresence.online === 0;
+
+	// While Instagram is waiting for a code, refresh so the card disappears as
+	// soon as the worker picks the code up.
+	useEffect(() => {
+		if (!awaitingJob) return;
+		const timer = window.setInterval(() => {
+			void router.invalidate();
+		}, 5000);
+		return () => window.clearInterval(timer);
+	}, [awaitingJob, router]);
 
 	async function handlePassword(event: FormEvent) {
 		event.preventDefault();
@@ -275,6 +289,22 @@ function AccountDetailPage() {
 					</Card>
 				</div>
 			</div>
+
+			{awaitingJob ? (
+				<VerificationCodeForm
+					accountId={account.id}
+					jobId={awaitingJob.id}
+					username={account.username}
+				/>
+			) : null}
+
+			{securityJob ? (
+				<SecurityCheckCard
+					accountId={account.id}
+					jobId={securityJob.id}
+					message={securityJob.error ?? null}
+				/>
+			) : null}
 
 			<Card>
 				<CardHeader title="Recent jobs" />

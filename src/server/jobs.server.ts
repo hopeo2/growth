@@ -124,7 +124,7 @@ export async function enqueueJob(
 			and(
 				eq(jobs.accountId, accountId),
 				eq(jobs.type, type),
-				inArray(jobs.status, ["queued", "running"]),
+				inArray(jobs.status, ["queued", "running", "awaiting_code"]),
 			),
 		)
 		.limit(1);
@@ -185,14 +185,65 @@ export async function listJobsForAccount(
 
 export async function cancelJob(userId: string, jobId: string): Promise<void> {
 	const db = getDb();
-	await db
+	const canceled = await db
 		.update(jobs)
-		.set({ status: "canceled", finishedAt: new Date(), updatedAt: new Date() })
+		.set({
+			status: "canceled",
+			verificationCode: null,
+			verificationRequestedAt: null,
+			finishedAt: new Date(),
+			updatedAt: new Date(),
+		})
 		.where(
 			and(
 				eq(jobs.id, jobId),
 				eq(jobs.userId, userId),
-				inArray(jobs.status, ["queued", "running"]),
+				inArray(jobs.status, [
+					"queued",
+					"running",
+					"awaiting_code",
+					"security_check",
+				]),
+			),
+		)
+		.returning({ accountId: jobs.accountId });
+
+	const accountId = canceled[0]?.accountId;
+	if (accountId) await syncAccountVerificationStatus(accountId);
+}
+
+/**
+ * Keep the account's `verification_required` flag in sync with its jobs, so
+ * the accounts list does not keep asking for a code nobody is waiting for.
+ * Only flips between `active` and `verification_required`; paused/error
+ * accounts are left alone.
+ */
+async function syncAccountVerificationStatus(accountId: string): Promise<void> {
+	const db = getDb();
+	const pending = await db
+		.select({ id: jobs.id })
+		.from(jobs)
+		.where(
+			and(
+				eq(jobs.accountId, accountId),
+				inArray(jobs.status, ["awaiting_code", "security_check"]),
+			),
+		)
+		.limit(1);
+
+	await db
+		.update(instagramAccounts)
+		.set({
+			status: pending[0] ? "verification_required" : "active",
+			updatedAt: new Date(),
+		})
+		.where(
+			and(
+				eq(instagramAccounts.id, accountId),
+				eq(
+					instagramAccounts.status,
+					pending[0] ? "active" : "verification_required",
+				),
 			),
 		);
 }
@@ -374,10 +425,17 @@ export async function requeueStaleJobs(olderThanMinutes = 30): Promise<number> {
 			status: "queued",
 			lockedAt: null,
 			lockedBy: null,
+			verificationCode: null,
+			verificationRequestedAt: null,
 			updatedAt: new Date(),
 			error: "Requeued after worker timeout",
 		})
-		.where(and(eq(jobs.status, "running"), lte(jobs.lockedAt, cutoff)))
+		.where(
+			and(
+				inArray(jobs.status, ["running", "awaiting_code"]),
+				lte(jobs.lockedAt, cutoff),
+			),
+		)
 		.returning({ id: jobs.id });
 	return rows.length;
 }
@@ -396,6 +454,152 @@ export async function getJobById(jobId: string): Promise<Job | null> {
 	const db = getDb();
 	const rows = await db.select().from(jobs).where(eq(jobs.id, jobId)).limit(1);
 	return rows[0] ?? null;
+}
+
+/* ------------------------------------------------------------------ */
+/* Verification codes (Instagram email / 2FA challenges)              */
+/* ------------------------------------------------------------------ */
+
+/**
+ * The worker calls this when Instagram asks for a code. The job leaves the
+ * `running` state so the UI can show an input, and the account is flagged so
+ * the accounts list shows why it is waiting.
+ */
+export async function requestJobVerification(jobId: string): Promise<void> {
+	const db = getDb();
+	const rows = await db
+		.select({ accountId: jobs.accountId, status: jobs.status })
+		.from(jobs)
+		.where(eq(jobs.id, jobId))
+		.limit(1);
+	const job = rows[0];
+	if (!job) return;
+	if (job.status !== "queued" && job.status !== "running") return;
+
+	await db
+		.update(jobs)
+		.set({
+			status: "awaiting_code",
+			verificationCode: null,
+			verificationRequestedAt: new Date(),
+			updatedAt: new Date(),
+		})
+		.where(eq(jobs.id, jobId));
+
+	await db
+		.update(instagramAccounts)
+		.set({ status: "verification_required", updatedAt: new Date() })
+		.where(
+			and(
+				eq(instagramAccounts.id, job.accountId),
+				eq(instagramAccounts.status, "active"),
+			),
+		);
+}
+
+/* ------------------------------------------------------------------ */
+/* Security checks (reCAPTCHA and similar)                            */
+/* ------------------------------------------------------------------ */
+
+/**
+ * The worker calls this when Instagram shows a check it cannot solve (e.g. a
+ * reCAPTCHA). The job is parked in `security_check` so the dashboard can
+ * explain what is needed; it is not treated as a failure and is not retried
+ * automatically.
+ */
+export async function markJobSecurityCheck(
+	jobId: string,
+	message: string,
+): Promise<void> {
+	const db = getDb();
+	const rows = await db
+		.select({ accountId: jobs.accountId, status: jobs.status })
+		.from(jobs)
+		.where(eq(jobs.id, jobId))
+		.limit(1);
+	const job = rows[0];
+	if (!job) return;
+	if (job.status !== "queued" && job.status !== "running") return;
+
+	await db
+		.update(jobs)
+		.set({
+			status: "security_check",
+			error: message,
+			verificationCode: null,
+			verificationRequestedAt: null,
+			updatedAt: new Date(),
+		})
+		.where(eq(jobs.id, jobId));
+
+	await db
+		.update(instagramAccounts)
+		.set({
+			status: "verification_required",
+			lastError: message,
+			updatedAt: new Date(),
+		})
+		.where(eq(instagramAccounts.id, job.accountId));
+}
+
+/**
+ * Read (and consume) the code the user submitted. Returns `null` while the
+ * code has not arrived yet, which is what the worker polls for.
+ */
+export async function readJobVerification(
+	jobId: string,
+): Promise<string | null> {
+	const db = getDb();
+	const rows = await db
+		.select({ code: jobs.verificationCode })
+		.from(jobs)
+		.where(eq(jobs.id, jobId))
+		.limit(1);
+	const code = rows[0]?.code ?? null;
+	if (!code) return null;
+
+	// One-time use: clear it and put the job back to work.
+	await db
+		.update(jobs)
+		.set({
+			verificationCode: null,
+			verificationRequestedAt: null,
+			status: "running",
+			updatedAt: new Date(),
+		})
+		.where(eq(jobs.id, jobId));
+	return code;
+}
+
+/** Store a code typed by the signed-in user for one of their own jobs. */
+export async function submitJobVerification(params: {
+	userId: string;
+	accountId: string;
+	jobId: string;
+	code: string;
+}): Promise<void> {
+	const db = getDb();
+	const rows = await db
+		.select({ status: jobs.status })
+		.from(jobs)
+		.where(
+			and(
+				eq(jobs.id, params.jobId),
+				eq(jobs.userId, params.userId),
+				eq(jobs.accountId, params.accountId),
+			),
+		)
+		.limit(1);
+	const job = rows[0];
+	if (!job) throw new Error("Job not found");
+	if (job.status !== "awaiting_code") {
+		throw new Error("This job is not waiting for a verification code");
+	}
+
+	await db
+		.update(jobs)
+		.set({ verificationCode: params.code, updatedAt: new Date() })
+		.where(eq(jobs.id, params.jobId));
 }
 
 export async function countJobsByStatus(): Promise<Record<string, number>> {

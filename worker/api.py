@@ -84,6 +84,42 @@ class WorkerApi:
     def progress(self, job_id: str, percent: int) -> None:
         self._post("progress", {"jobId": job_id, "progress": int(percent)})
 
+    def request_code(self, job_id: str) -> None:
+        """Tell the app the job is waiting for a verification code."""
+        self._post("request-code", {"jobId": job_id})
+
+    def security_check(self, job_id: str, reason: str, message: str) -> None:
+        """Tell the app Instagram is showing a check we cannot solve."""
+        self._post(
+            "security-check",
+            {"jobId": job_id, "reason": reason, "message": message},
+        )
+
+    def wait_for_code(
+        self,
+        job_id: str,
+        timeout: float,
+        heartbeat=None,
+    ) -> str | None:
+        """Poll until the user submits a code, or ``timeout`` elapses.
+
+        ``heartbeat`` is called on every poll so the worker keeps showing as
+        online while a human fetches the code (which can take minutes).
+        """
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if heartbeat is not None:
+                try:
+                    heartbeat()
+                except ApiError:
+                    pass
+            result = self._post("code", {"jobId": job_id})
+            code = result.get("code")
+            if code:
+                return str(code)
+            time.sleep(3)
+        return None
+
     def send_events(
         self, job_id: str, events: list[dict[str, Any]]
     ) -> int:

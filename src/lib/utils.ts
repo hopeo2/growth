@@ -78,6 +78,8 @@ const STATUS_LABELS: Record<string, string> = {
 	verification_required: "Verification required",
 	queued: "Queued",
 	running: "Running",
+	awaiting_code: "Code required",
+	security_check: "Security check",
 	succeeded: "Succeeded",
 	failed: "Failed",
 	canceled: "Canceled",

@@ -139,6 +139,17 @@ export const enqueueJobSchema = z.object({
 
 export const jobIdSchema = z.object({ jobId: z.string().uuid() });
 
+export const submitVerificationCodeSchema = z.object({
+	accountId: z.string().uuid(),
+	jobId: z.string().uuid(),
+	code: z
+		.string()
+		.trim()
+		.min(3, "Enter the code Instagram sent you")
+		.max(12)
+		.regex(/^[A-Za-z0-9]+$/, "The code only contains letters and numbers"),
+});
+
 /* ------------------------------------------------------------------ */
 /* Admin                                                              */
 /* ------------------------------------------------------------------ */

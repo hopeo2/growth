@@ -32,6 +32,32 @@ from .util import (
 from .xpath import read_xpath
 
 
+# Optional callback used by an external runner (e.g. the Growly worker) to
+# supply a code when Instagram asks for one. It takes no arguments and returns
+# the code as a string. Without it, InstaPy keeps waiting for a human to type
+# the code into the browser window.
+_security_code_provider = None
+
+# Set while waiting for the login outcome when Instagram shows a check a
+# headless browser cannot complete on its own (e.g. a reCAPTCHA). The runner
+# reads it with `consume_login_challenge()` and reports it to the dashboard.
+_login_challenge = None
+
+
+def set_security_code_provider(provider):
+    """Register (or clear, with ``None``) the verification-code provider."""
+    global _security_code_provider
+    _security_code_provider = provider
+
+
+def consume_login_challenge():
+    """Return (and clear) the unsolvable login challenge last seen, if any."""
+    global _login_challenge
+    value = _login_challenge
+    _login_challenge = None
+    return value
+
+
 def bypass_suspicious_login(
     browser, logger, logfolder, bypass_security_challenge_using
 ):
@@ -341,11 +367,47 @@ def _find_login_error(browser):
 # until the code has been accepted.
 MANUAL_VERIFICATION_MARKERS = (
     "check your email",
+    "check your inbox",
     "enter the code",
+    "enter code",
     "we sent a code",
+    "we sent you a code",
+    "code was sent",
+    "sent a login code",
+    "login code",
+    "confirmation code",
     "confirm it's you",
     "confirm it’s you",
 )
+
+# Inputs Instagram has used for the verification code across its A/B layouts.
+CODE_INPUT_XPATHS = (
+    "//input[@autocomplete='one-time-code']",
+    "//input[@name='security_code']",
+    "//input[@name='verificationCode']",
+    "//input[contains(translate(@aria-label,'CODE','code'),'code')]",
+    "//input[contains(@placeholder,'code') or contains(@placeholder,'Code')]",
+    "//input[@type='tel']",
+)
+
+CODE_SUBMIT_XPATHS = (
+    "//button[contains(translate(.,'CONFIRM','confirm'),'confirm')]",
+    "//button[contains(translate(.,'NEXT','next'),'next')]",
+    "//div[@role='button'][contains(translate(.,'CONFIRM','confirm'),'confirm')]",
+    "//div[@role='button'][contains(translate(.,'NEXT','next'),'next')]",
+)
+
+
+def find_code_input(browser):
+    """Return the visible verification-code input, or None."""
+    for xpath in CODE_INPUT_XPATHS:
+        try:
+            for element in browser.find_elements(By.XPATH, xpath):
+                if element.is_displayed() and element.is_enabled():
+                    return element
+        except WebDriverException:
+            continue
+    return None
 
 
 def _needs_manual_verification(browser):
@@ -355,7 +417,112 @@ def _needs_manual_verification(browser):
     except WebDriverException:
         return False
 
-    return any(marker in page_text for marker in MANUAL_VERIFICATION_MARKERS)
+    if any(marker in page_text for marker in MANUAL_VERIFICATION_MARKERS):
+        return True
+
+    # A visible one-time-code box also counts: Instagram A/B tests the wording.
+    return find_code_input(browser) is not None
+
+
+# Screens Instagram shows that a headless browser cannot complete by itself.
+# They need a human (or a non-flagged IP), so the runner reports them to the
+# dashboard instead of waiting out the timeout.
+SECURITY_CHECK_MARKERS = (
+    "i'm not a robot",
+    "i’m not a robot",
+    "recaptcha",
+    "unusual activity",
+    "suspicious activity",
+    "we detected automated",
+    "confirm your identity",
+)
+
+
+def _needs_security_check(browser):
+    """Return a short reason when Instagram shows an unsolvable check."""
+    try:
+        current_url = browser.current_url.lower()
+    except WebDriverException:
+        return None
+
+    if "recaptcha" in current_url:
+        return "recaptcha"
+
+    try:
+        page_text = browser.find_element(By.TAG_NAME, "body").text.lower()
+    except WebDriverException:
+        page_text = ""
+
+    if "recaptcha" in page_text or "not a robot" in page_text:
+        return "recaptcha"
+
+    if any(marker in page_text for marker in SECURITY_CHECK_MARKERS):
+        return "challenge"
+
+    return None
+
+
+def _dump_login_debug(browser, logger, directory):
+    """Save a screenshot and the visible text while a login is stuck.
+
+    Enabled with ``INSTAPY_DEBUG_LOGIN=<dir>``; it is the easiest way to see
+    what Instagram is showing when a headless login stalls on a new prompt.
+    """
+    try:
+        os.makedirs(directory, exist_ok=True)
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        image = os.path.join(directory, "login-{}.png".format(stamp))
+        text = os.path.join(directory, "login-{}.txt".format(stamp))
+        browser.save_screenshot(image)
+        try:
+            body = browser.find_element(By.TAG_NAME, "body").text
+        except WebDriverException:
+            body = ""
+        with open(text, "w", encoding="utf-8") as handle:
+            handle.write("URL: {}\n\n{}".format(browser.current_url, body))
+        logger.info(
+            "- Login debug saved: %s (url: %s)", image, browser.current_url
+        )
+    except Exception as exc:  # noqa: BLE001 - debugging must never break login
+        logger.warning("- Could not save login debug info: %s", exc)
+
+
+def submit_security_code(browser, code, logger):
+    """Type ``code`` into the verification form and submit it."""
+    field = find_code_input(browser)
+    if field is None:
+        logger.warning("- Could not find the verification code input")
+        return False
+
+    try:
+        field.clear()
+        (
+            ActionChains(browser)
+            .move_to_element(field)
+            .click()
+            .send_keys(str(code))
+            .perform()
+        )
+    except WebDriverException as exc:
+        logger.warning("- Could not type the verification code: %s", exc)
+        return False
+
+    sleep(1)
+
+    for xpath in CODE_SUBMIT_XPATHS:
+        try:
+            for button in browser.find_elements(By.XPATH, xpath):
+                if button.is_displayed() and button.is_enabled():
+                    browser.execute_script("arguments[0].click()", button)
+                    return True
+        except WebDriverException:
+            continue
+
+    try:
+        ActionChains(browser).send_keys(Keys.ENTER).perform()
+    except WebDriverException:
+        return False
+    return True
 
 
 def _login_field_value(browser, xpath):
@@ -456,19 +623,70 @@ def wait_for_login_outcome(browser, logger, timeout=300):
     challenge/two-factor page is visible.
     """
     logger.info("- Waiting for Instagram to process the login...")
+    global _login_challenge
+    _login_challenge = None
     deadline = time.monotonic() + timeout
     notice_shown = False
+    next_code_at = 0.0
+    debug_dir = os.getenv("INSTAPY_DEBUG_LOGIN")
+    next_debug_at = time.monotonic() + 20
 
     while time.monotonic() < deadline:
         if _login_outcome_visible(browser):
             return True
 
-        if not notice_shown and _needs_manual_verification(browser):
-            notice_shown = True
-            logger.info(
-                "- Instagram requires a verification code. Enter the code in "
-                "the browser window; waiting up to {} seconds...".format(timeout)
+        security_check = _needs_security_check(browser)
+        if security_check is not None:
+            _login_challenge = security_check
+            logger.warning(
+                "- Instagram is showing a security check (%s) that a headless "
+                "browser cannot solve. Stopping the login attempt so the "
+                "dashboard can ask for it to be handled.",
+                security_check,
             )
+            return True
+
+        if _needs_manual_verification(browser):
+            if not notice_shown:
+                notice_shown = True
+                if _security_code_provider is not None:
+                    logger.info(
+                        "- Instagram requires a verification code; asking the "
+                        "dashboard for it..."
+                    )
+                else:
+                    logger.info(
+                        "- Instagram requires a verification code. Enter the code "
+                        "in the browser window; waiting up to {} seconds...".format(
+                            timeout
+                        )
+                    )
+
+            if _security_code_provider is not None and time.monotonic() >= next_code_at:
+                try:
+                    code = _security_code_provider()
+                except Exception as exc:  # noqa: BLE001 - report and fail the run
+                    logger.warning(
+                        "- Verification code was not provided: {}".format(exc)
+                    )
+                    return False
+
+                if not code:
+                    logger.warning("- No verification code was provided")
+                    return False
+
+                if submit_security_code(browser, code, logger):
+                    logger.info("- Verification code submitted")
+                    # The user needed time to fetch the code, so give Instagram
+                    # a fresh window to answer before calling it a failure.
+                    deadline = time.monotonic() + timeout
+                    next_code_at = time.monotonic() + 10
+                else:
+                    next_code_at = time.monotonic() + 5
+
+        if debug_dir and time.monotonic() >= next_debug_at:
+            next_debug_at = time.monotonic() + 20
+            _dump_login_debug(browser, logger, debug_dir)
 
         sleep(1)
 

@@ -16,6 +16,15 @@ from .events import EventSink, InstaPyLogHandler
 logger = logging.getLogger("growly.worker.runner")
 
 
+class JobDeferred(Exception):
+    """Raised when the worker already recorded a job's next state itself.
+
+    Used for security checks the worker cannot solve: the job is parked in
+    ``security_check`` through the API, so the poll loop must not overwrite it
+    with a generic ``failed`` result.
+    """
+
+
 def _as_int(value: Any) -> int | None:
     try:
         return int(value)
@@ -80,13 +89,14 @@ def _load_instapy(config: Config):
         sys.path.insert(0, path)
     try:
         from instapy import InstaPy  # type: ignore import-not-found
+        from instapy import login_util  # type: ignore import-not-found
         from instapy.settings import Settings  # type: ignore import-not-found
     except ModuleNotFoundError as exc:
         raise RuntimeError(
             f"InstaPy could not be imported from {path}. "
             "Install its requirements first (see worker/README.md)."
         ) from exc
-    return InstaPy, Settings
+    return InstaPy, Settings, login_util
 
 
 class JobRunner:
@@ -105,7 +115,7 @@ class JobRunner:
             account["credentials"], self._config.encryption_key
         )
 
-        InstaPy, Settings = _load_instapy(self._config)
+        InstaPy, Settings, login_util = _load_instapy(self._config)
         sink = EventSink(self._api, job["id"])
         handler = InstaPyLogHandler(sink)
 
@@ -150,7 +160,24 @@ class JobRunner:
                 **proxy,
             )
 
-            instapy.login()
+            # Instagram may ask for an email/SMS code mid-login. The provider
+            # forwards that request to the dashboard and blocks until the user
+            # types the code there.
+            login_util.set_security_code_provider(
+                lambda: self._verification_code(job["id"], username, sink)
+            )
+            try:
+                instapy.login()
+            finally:
+                login_util.set_security_code_provider(None)
+
+            challenge = login_util.consume_login_challenge()
+            if challenge:
+                self._defer_security_check(job["id"], username, challenge, sink)
+                raise JobDeferred(
+                    f"Instagram showed a {challenge} check for @{username}"
+                )
+
             if getattr(instapy, "aborting", False):
                 raise RuntimeError(
                     "Instagram login failed. Check the credentials or proxy."
@@ -185,6 +212,60 @@ class JobRunner:
         return report
 
     # -- growth ------------------------------------------------------------
+
+    def _defer_security_check(
+        self, job_id: str, username: str, reason: str, sink: EventSink
+    ) -> None:
+        """Park the job and tell the dashboard Instagram needs human action."""
+        if reason == "recaptcha":
+            message = (
+                f"Instagram is asking for a reCAPTCHA for @{username}, which a "
+                "headless worker cannot solve. Add a residential proxy on the "
+                "account and run the check again."
+            )
+        else:
+            message = (
+                f"Instagram is showing a security check for @{username} that "
+                "the worker cannot complete automatically. Review the account "
+                "and run the check again."
+            )
+
+        sink.add("warning", message=message)
+        sink.flush()
+        self._api.security_check(job_id, reason, message)
+        logger.warning("Deferring job %s: %s", job_id, message)
+
+    def _verification_code(self, job_id: str, username: str, sink) -> str:
+        """Ask the dashboard for the code Instagram just sent."""
+        sink.add(
+            "warning",
+            message=(
+                f"Instagram requires a verification code for @{username}. "
+                "Enter it on the account page to continue."
+            ),
+        )
+        sink.flush()
+        logger.info(
+            "Waiting up to %ss for a verification code for @%s",
+            self._config.code_timeout_seconds,
+            username,
+        )
+        self._api.request_code(job_id)
+        code = self._api.wait_for_code(
+            job_id,
+            timeout=self._config.code_timeout_seconds,
+            heartbeat=lambda: self._api.heartbeat(
+                status="busy", current_job_id=job_id
+            ),
+        )
+        if not code:
+            raise RuntimeError(
+                "Timed out waiting for the Instagram verification code"
+            )
+
+        sink.add("info", message="Verification code received; submitting it")
+        sink.flush()
+        return code
 
     def _run_growth(
         self,

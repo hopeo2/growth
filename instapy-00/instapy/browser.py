@@ -155,6 +155,46 @@ def resolve_firefox_binary(browser_executable_path):
     return browser_executable_path
 
 
+def _is_snap_firefox(binary):
+    """Return True when ``binary`` is the Firefox shipped by a snap."""
+    if not binary:
+        return False
+
+    return os.path.realpath(binary).startswith("/snap/")
+
+
+def _snap_safe_tmp_dir(logfolder):
+    """Return a temp directory a confined (snap) Firefox can read, or None.
+
+    Snap Firefox runs inside a private ``/tmp``, so a profile created in the
+    host temp directory (``/tmp/rust_mozprofile...``) is invisible to it and
+    the browser aborts with *"Could not find profile folder."* Profiles must
+    therefore live somewhere the snap ``home`` interface exposes: a non-hidden
+    path under ``$HOME``. ``INSTAPY_TMP_DIR`` overrides the default location.
+    """
+    override = os.environ.get("INSTAPY_TMP_DIR")
+    if override:
+        candidate = override
+    elif logfolder:
+        # logfolder lives under the InstaPy workspace, already a non-hidden
+        # path inside the home directory.
+        candidate = os.path.join(logfolder, "tmp")
+    else:
+        candidate = os.path.join(os.path.expanduser("~"), "InstaPy", "tmp")
+
+    try:
+        # A hidden component would not be exposed by the snap 'home' interface.
+        relative = os.path.relpath(os.path.abspath(candidate), os.path.expanduser("~"))
+        if any(part.startswith(".") for part in relative.split(sep)):
+            return None
+
+        os.makedirs(candidate, exist_ok=True)
+    except OSError:
+        return None
+
+    return candidate
+
+
 def create_firefox_extension():
     ext_path = os.path.abspath(os.path.dirname(__file__) + sep + "firefox_extension")
     # safe into assets folder
@@ -194,14 +234,23 @@ def set_selenium_local_session(
     if headless_browser:
         firefox_options.add_argument("-headless")
 
+    resolved_binary = resolve_firefox_binary(browser_executable_path)
+    if resolved_binary is not None:
+        firefox_options.binary_location = resolved_binary
+
+    # Snap Firefox runs with a private /tmp and cannot read a profile created
+    # in the host temp directory. Move TMPDIR somewhere its 'home' interface
+    # exposes before Selenium creates the profile folder (and before the
+    # geckodriver child process, which inherits the environment, is spawned).
+    if _is_snap_firefox(resolved_binary):
+        snap_tmp = _snap_safe_tmp_dir(logfolder)
+        if snap_tmp:
+            os.environ["TMPDIR"] = snap_tmp
+
     if browser_profile_path is not None:
         firefox_profile = webdriver.FirefoxProfile(browser_profile_path)
     else:
         firefox_profile = webdriver.FirefoxProfile()
-
-    resolved_binary = resolve_firefox_binary(browser_executable_path)
-    if resolved_binary is not None:
-        firefox_options.binary_location = resolved_binary
 
     # set "info" by default
     # set "trace" for debubging, Development only
