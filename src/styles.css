@@ -15,3 +15,25 @@ body {
   margin: 0;
 }
 
+/*
+ * Persian is the default language, so the whole document uses a Persian-first
+ * font stack. Vazirmatn is used when it is installed locally; otherwise the
+ * system falls back to common Persian-capable fonts.
+ */
+html[lang="fa"] body {
+  font-family:
+    "Vazirmatn", "Vazir", "IRANSans", "Sahel", "Segoe UI", Tahoma, system-ui,
+    -apple-system, "Noto Sans Arabic", sans-serif;
+}
+
+html[lang="en"] body {
+  font-family:
+    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica,
+    Arial, sans-serif;
+}
+
+/* Keep Latin identifiers (usernames, URLs, codes) left-to-right. */
+[dir="rtl"] input[dir="ltr"],
+[dir="rtl"] textarea[dir="ltr"] {
+  text-align: left;
+}

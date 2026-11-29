@@ -12,8 +12,10 @@ import {
 	PageHeader,
 } from "@/components/ui";
 import { applyUserActionFn, listAllUsersFn } from "@/functions/admin.functions";
+import { statusText } from "@/lib/i18n";
+import { useI18n } from "@/lib/i18n-react";
 import { useMutationAction } from "@/lib/use-mutation";
-import { formatDateTime, statusLabel } from "@/lib/utils";
+import { formatDateTime } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/admin/users")({
 	validateSearch: (search: Record<string, unknown>): { q?: string } => ({
@@ -31,6 +33,7 @@ function AdminUsersPage() {
 	const navigate = useNavigate();
 	const applyAction = useServerFn(applyUserActionFn);
 	const { pending, error, run } = useMutationAction();
+	const { t, lang } = useI18n();
 	const [query, setQuery] = useState(search.q);
 
 	function handleSearch(event: FormEvent) {
@@ -41,18 +44,24 @@ function AdminUsersPage() {
 	return (
 		<div className="space-y-6">
 			<PageHeader
-				title="Users"
-				description="Suspend accounts or grant administrator access."
+				title={t("nav.users")}
+				description={t({
+					fa: "حساب‌های کاربران را معلق کنید یا دسترسی مدیر بدهید.",
+					en: "Suspend accounts or grant administrator access.",
+				})}
 				action={
 					<form onSubmit={handleSearch} className="flex items-center gap-2">
 						<Input
 							value={query}
 							onChange={(event) => setQuery(event.target.value)}
-							placeholder="Search email or name"
+							placeholder={t({
+								fa: "جستجوی ایمیل یا نام",
+								en: "Search email or name",
+							})}
 							className="w-56"
 						/>
 						<Button type="submit" variant="outline">
-							Search
+							{t({ fa: "جستجو", en: "Search" })}
 						</Button>
 					</form>
 				}
@@ -61,17 +70,34 @@ function AdminUsersPage() {
 			{error ? <Alert>{error}</Alert> : null}
 
 			<Card>
-				<CardHeader title={`${users.length} user(s)`} />
+				<CardHeader
+					title={t(
+						{ fa: "{count} کاربر", en: "{count} user(s)" },
+						{ count: users.length },
+					)}
+				/>
 				<div className="overflow-x-auto">
 					<table className="w-full text-sm">
 						<thead>
-							<tr className="border-b border-zinc-100 text-left text-xs uppercase text-zinc-400">
-								<th className="px-5 py-3 font-medium">User</th>
-								<th className="px-5 py-3 font-medium">Role</th>
-								<th className="px-5 py-3 font-medium">Status</th>
-								<th className="px-5 py-3 font-medium">Accounts</th>
-								<th className="px-5 py-3 font-medium">Joined</th>
-								<th className="px-5 py-3 font-medium text-right">Actions</th>
+							<tr className="border-b border-zinc-100 text-start text-xs uppercase text-zinc-400">
+								<th className="px-5 py-3 font-medium">
+									{t({ fa: "کاربر", en: "User" })}
+								</th>
+								<th className="px-5 py-3 font-medium">
+									{t({ fa: "نقش", en: "Role" })}
+								</th>
+								<th className="px-5 py-3 font-medium">
+									{t({ fa: "وضعیت", en: "Status" })}
+								</th>
+								<th className="px-5 py-3 font-medium">
+									{t({ fa: "حساب‌ها", en: "Accounts" })}
+								</th>
+								<th className="px-5 py-3 font-medium">
+									{t({ fa: "تاریخ عضویت", en: "Joined" })}
+								</th>
+								<th className="px-5 py-3 text-end font-medium">
+									{t({ fa: "اقدامات", en: "Actions" })}
+								</th>
 							</tr>
 						</thead>
 						<tbody className="divide-y divide-zinc-100">
@@ -86,18 +112,20 @@ function AdminUsersPage() {
 										) : null}
 									</td>
 									<td className="px-5 py-3">
-										<Badge variant={user.role}>{statusLabel(user.role)}</Badge>
+										<Badge variant={user.role}>
+											{t(statusText(user.role))}
+										</Badge>
 									</td>
 									<td className="px-5 py-3">
 										<Badge variant={user.status}>
-											{statusLabel(user.status)}
+											{t(statusText(user.status))}
 										</Badge>
 									</td>
 									<td className="px-5 py-3 text-zinc-600">
 										{user.accountCount}
 									</td>
 									<td className="px-5 py-3 text-zinc-500">
-										{formatDateTime(user.createdAt)}
+										{formatDateTime(user.createdAt, lang)}
 									</td>
 									<td className="px-5 py-3">
 										<div className="flex flex-wrap justify-end gap-2">
@@ -114,7 +142,7 @@ function AdminUsersPage() {
 														)
 													}
 												>
-													Suspend
+													{t({ fa: "تعلیق", en: "Suspend" })}
 												</Button>
 											) : (
 												<Button
@@ -129,7 +157,7 @@ function AdminUsersPage() {
 														)
 													}
 												>
-													Activate
+													{t({ fa: "فعال‌سازی", en: "Activate" })}
 												</Button>
 											)}
 											{user.role === "admin" ? (
@@ -145,7 +173,7 @@ function AdminUsersPage() {
 														)
 													}
 												>
-													Demote
+													{t({ fa: "حذف نقش مدیر", en: "Demote" })}
 												</Button>
 											) : (
 												<Button
@@ -160,7 +188,7 @@ function AdminUsersPage() {
 														)
 													}
 												>
-													Make admin
+													{t({ fa: "ارتقا به مدیر", en: "Make admin" })}
 												</Button>
 											)}
 										</div>

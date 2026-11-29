@@ -17,6 +17,7 @@ import {
 	getServiceSettingsFn,
 	updateServiceSettingsFn,
 } from "@/functions/admin.functions";
+import { useI18n } from "@/lib/i18n-react";
 import { useMutationAction } from "@/lib/use-mutation";
 import { formatDateTime } from "@/lib/utils";
 
@@ -29,6 +30,7 @@ function AdminServicesPage() {
 	const settings = Route.useLoaderData();
 	const saveSettings = useServerFn(updateServiceSettingsFn);
 	const { pending, error, run } = useMutationAction();
+	const { t, lang } = useI18n();
 	const [saved, setSaved] = useState(false);
 	const [form, setForm] = useState({
 		workerEnabled: settings.workerEnabled,
@@ -54,35 +56,45 @@ function AdminServicesPage() {
 	return (
 		<form onSubmit={handleSubmit} className="space-y-6">
 			<PageHeader
-				title="Service settings"
-				description="Global switches and defaults for the platform."
+				title={t({ fa: "تنظیمات سرویس", en: "Service settings" })}
+				description={t({
+					fa: "کلیدهای سراسری و پیش‌فرض‌های پلتفرم.",
+					en: "Global switches and defaults for the platform.",
+				})}
 				action={
 					<Button type="submit" loading={pending}>
-						Save
+						{t("common.save")}
 					</Button>
 				}
 			/>
 
 			{error ? <Alert>{error}</Alert> : null}
-			{saved ? <Alert tone="success">Service settings saved.</Alert> : null}
+			{saved ? (
+				<Alert tone="success">
+					{t({ fa: "تنظیمات سرویس ذخیره شد.", en: "Service settings saved." })}
+				</Alert>
+			) : null}
 
 			<Card>
-				<CardHeader title="Switches" />
+				<CardHeader title={t({ fa: "کلیدها", en: "Switches" })} />
 				<CardBody className="space-y-3">
 					<Checkbox
-						label="Worker queue enabled (workers may claim jobs)"
+						label={t({
+							fa: "صف ورکر فعال است (ورکرها می‌توانند کار بردارند)",
+							en: "Worker queue enabled (workers may claim jobs)",
+						})}
 						checked={form.workerEnabled}
 						onChange={(event) => patch({ workerEnabled: event.target.checked })}
 					/>
 					<Checkbox
-						label="Maintenance mode"
+						label={t({ fa: "حالت تعمیرات", en: "Maintenance mode" })}
 						checked={form.maintenanceMode}
 						onChange={(event) =>
 							patch({ maintenanceMode: event.target.checked })
 						}
 					/>
 					<Checkbox
-						label="Registration open"
+						label={t({ fa: "ثبت‌نام باز است", en: "Registration open" })}
 						checked={form.registrationOpen}
 						onChange={(event) =>
 							patch({ registrationOpen: event.target.checked })
@@ -93,11 +105,20 @@ function AdminServicesPage() {
 
 			<Card>
 				<CardHeader
-					title="Limits & defaults"
-					description="Applied when a user adds a new account."
+					title={t({ fa: "محدودیت‌ها و پیش‌فرض‌ها", en: "Limits & defaults" })}
+					description={t({
+						fa: "زمانی اعمال می‌شود که کاربر حساب جدیدی اضافه کند.",
+						en: "Applied when a user adds a new account.",
+					})}
 				/>
 				<CardBody className="grid gap-4 sm:grid-cols-3">
-					<Field label="Max accounts per user" hint="0 = unlimited">
+					<Field
+						label={t({
+							fa: "حداکثر حساب برای هر کاربر",
+							en: "Max accounts per user",
+						})}
+						hint={t({ fa: "۰ = بدون محدودیت", en: "0 = unlimited" })}
+					>
 						<Input
 							type="number"
 							min={0}
@@ -107,7 +128,9 @@ function AdminServicesPage() {
 							}
 						/>
 					</Field>
-					<Field label="Default likes / day">
+					<Field
+						label={t({ fa: "پیش‌فرض پسند در روز", en: "Default likes / day" })}
+					>
 						<Input
 							type="number"
 							min={0}
@@ -117,7 +140,12 @@ function AdminServicesPage() {
 							}
 						/>
 					</Field>
-					<Field label="Default follows / day">
+					<Field
+						label={t({
+							fa: "پیش‌فرض دنبال‌کردن در روز",
+							en: "Default follows / day",
+						})}
+					>
 						<Input
 							type="number"
 							min={0}
@@ -127,7 +155,12 @@ function AdminServicesPage() {
 							}
 						/>
 					</Field>
-					<Field label="Default unfollows / day">
+					<Field
+						label={t({
+							fa: "پیش‌فرض لغو دنبال‌کردن در روز",
+							en: "Default unfollows / day",
+						})}
+					>
 						<Input
 							type="number"
 							min={0}
@@ -137,7 +170,12 @@ function AdminServicesPage() {
 							}
 						/>
 					</Field>
-					<Field label="Default comments / day">
+					<Field
+						label={t({
+							fa: "پیش‌فرض نظر در روز",
+							en: "Default comments / day",
+						})}
+					>
 						<Input
 							type="number"
 							min={0}
@@ -151,12 +189,15 @@ function AdminServicesPage() {
 			</Card>
 
 			<p className="text-xs text-zinc-400">
-				Last updated {formatDateTime(settings.updatedAt)}
+				{t(
+					{ fa: "آخرین به‌روزرسانی {date}", en: "Last updated {date}" },
+					{ date: formatDateTime(settings.updatedAt, lang) },
+				)}
 			</p>
 
 			<div className="flex justify-end">
 				<Button type="submit" loading={pending}>
-					Save
+					{t("common.save")}
 				</Button>
 			</div>
 		</form>

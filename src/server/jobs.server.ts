@@ -161,6 +161,7 @@ export async function listJobsForUser(
 	limit = 50,
 ): Promise<Job[]> {
 	const db = getDb();
+	await expireStaleCodeJobs();
 	return db
 		.select()
 		.from(jobs)
@@ -175,6 +176,7 @@ export async function listJobsForAccount(
 	limit = 25,
 ): Promise<Job[]> {
 	const db = getDb();
+	await expireStaleCodeJobs();
 	return db
 		.select()
 		.from(jobs)
@@ -246,6 +248,43 @@ async function syncAccountVerificationStatus(accountId: string): Promise<void> {
 				),
 			),
 		);
+}
+
+const CODE_WINDOW_MS = 15 * 60 * 1000;
+
+/**
+ * Fail verification jobs whose code window has elapsed. Without this, a job
+ * parked in `awaiting_code` when the worker goes away would keep the account
+ * page asking for a code nobody is waiting for, and would block new logins.
+ */
+export async function expireStaleCodeJobs(
+	timeoutMs = CODE_WINDOW_MS,
+): Promise<number> {
+	const db = getDb();
+	const cutoff = new Date(Date.now() - timeoutMs);
+	const rows = await db
+		.update(jobs)
+		.set({
+			status: "failed",
+			error: "Verification code expired",
+			verificationCode: null,
+			verificationRequestedAt: null,
+			finishedAt: new Date(),
+			updatedAt: new Date(),
+		})
+		.where(
+			and(
+				eq(jobs.status, "awaiting_code"),
+				lte(jobs.verificationRequestedAt, cutoff),
+			),
+		)
+		.returning({ accountId: jobs.accountId });
+
+	const accountIds = [...new Set(rows.map((row) => row.accountId))];
+	for (const accountId of accountIds) {
+		await syncAccountVerificationStatus(accountId);
+	}
+	return rows.length;
 }
 
 /* ------------------------------------------------------------------ */

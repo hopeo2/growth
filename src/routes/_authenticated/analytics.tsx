@@ -12,7 +12,9 @@ import {
 	StatCard,
 } from "@/components/ui";
 import { getAnalyticsFn } from "@/functions/analytics.functions";
-import { formatDay, formatNumber, statusLabel } from "@/lib/utils";
+import { actionText } from "@/lib/i18n";
+import { useI18n } from "@/lib/i18n-react";
+import { formatDay, formatNumber } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/analytics")({
 	validateSearch: (
@@ -29,13 +31,6 @@ export const Route = createFileRoute("/_authenticated/analytics")({
 	component: AnalyticsPage,
 });
 
-const SERIES: SeriesDef[] = [
-	{ key: "likes", label: "Likes", color: "#ec4899" },
-	{ key: "follows", label: "Follows", color: "#4f46e5" },
-	{ key: "unfollows", label: "Unfollows", color: "#f59e0b" },
-	{ key: "comments", label: "Comments", color: "#0ea5e9" },
-];
-
 const ACTION_COLORS: Record<string, string> = {
 	like: "#ec4899",
 	follow: "#4f46e5",
@@ -50,9 +45,29 @@ const RANGE_OPTIONS = [7, 30, 90];
 function AnalyticsPage() {
 	const data = Route.useLoaderData();
 	const navigate = useNavigate();
+	const { t, lang } = useI18n();
+
+	const series: SeriesDef[] = [
+		{ key: "likes", label: t({ fa: "پسندها", en: "Likes" }), color: "#ec4899" },
+		{
+			key: "follows",
+			label: t({ fa: "دنبال‌کردن‌ها", en: "Follows" }),
+			color: "#4f46e5",
+		},
+		{
+			key: "unfollows",
+			label: t({ fa: "لغو دنبال‌کردن", en: "Unfollows" }),
+			color: "#f59e0b",
+		},
+		{
+			key: "comments",
+			label: t({ fa: "نظرها", en: "Comments" }),
+			color: "#0ea5e9",
+		},
+	];
 
 	const points = data.series.map((day) => ({
-		label: formatDay(day.day),
+		label: formatDay(day.day, lang),
 		likes: day.likes,
 		follows: day.follows,
 		unfollows: day.unfollows,
@@ -60,7 +75,7 @@ function AnalyticsPage() {
 	}));
 
 	const breakdown = data.breakdown.map((entry) => ({
-		label: statusLabel(entry.action),
+		label: t(actionText(entry.action)),
 		value: entry.total,
 		color: ACTION_COLORS[entry.action] ?? "#71717a",
 	}));
@@ -68,8 +83,11 @@ function AnalyticsPage() {
 	return (
 		<div className="space-y-6">
 			<PageHeader
-				title="Analytics"
-				description="Growth trends and action breakdown across accounts."
+				title={t("nav.analytics")}
+				description={t({
+					fa: "روند رشد و تفکیک اقدامات در همه حساب‌ها.",
+					en: "Growth trends and action breakdown across accounts.",
+				})}
 				action={
 					<div className="flex flex-wrap items-center gap-3">
 						<div className="flex overflow-hidden rounded-lg border border-zinc-300">
@@ -89,7 +107,7 @@ function AnalyticsPage() {
 											: "px-3 py-1.5 text-xs font-medium text-zinc-600 hover:bg-zinc-50"
 									}
 								>
-									{days}d
+									{t({ fa: "{count} روز", en: "{count}d" }, { count: days })}
 								</button>
 							))}
 						</div>
@@ -109,24 +127,24 @@ function AnalyticsPage() {
 
 			<div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
 				<StatCard
-					label="Interactions"
+					label={t({ fa: "تعاملات", en: "Interactions" })}
 					value={formatNumber(data.totals.interactions)}
 					icon="⚡"
 					tone="indigo"
 				/>
 				<StatCard
-					label="Likes"
+					label={t({ fa: "پسندها", en: "Likes" })}
 					value={formatNumber(data.totals.likes)}
 					icon="❤️"
 					tone="emerald"
 				/>
 				<StatCard
-					label="Follows"
+					label={t({ fa: "دنبال‌کردن‌ها", en: "Follows" })}
 					value={formatNumber(data.totals.follows)}
 					icon="➕"
 				/>
 				<StatCard
-					label="Errors"
+					label={t({ fa: "خطاها", en: "Errors" })}
 					value={formatNumber(data.totals.errors)}
 					icon="⚠️"
 					tone="red"
@@ -134,35 +152,65 @@ function AnalyticsPage() {
 			</div>
 
 			<Card>
-				<CardHeader title={`Interactions — last ${data.series.length} days`} />
+				<CardHeader
+					title={t(
+						{
+							fa: "تعاملات — {count} روز اخیر",
+							en: "Interactions — last {count} days",
+						},
+						{ count: data.series.length },
+					)}
+				/>
 				<CardBody>
 					{data.totals.interactions === 0 ? (
 						<EmptyState
-							title="No interactions in this range"
-							description="Enable growth automation and run a job to see data here."
+							title={t({
+								fa: "در این بازه تعاملی نیست",
+								en: "No interactions in this range",
+							})}
+							description={t({
+								fa: "خودکارسازی رشد را فعال کنید و یک کار اجرا کنید تا داده‌ها اینجا نمایش داده شوند.",
+								en: "Enable growth automation and run a job to see data here.",
+							})}
 						/>
 					) : (
-						<TrendChart data={points} series={SERIES} height={280} />
+						<TrendChart data={points} series={series} height={280} />
 					)}
 				</CardBody>
 			</Card>
 
 			<div className="grid gap-6 lg:grid-cols-3">
 				<Card className="lg:col-span-2">
-					<CardHeader title="Daily breakdown" />
+					<CardHeader
+						title={t({ fa: "تفکیک روزانه", en: "Daily breakdown" })}
+					/>
 					{data.series.length === 0 ? (
-						<EmptyState title="Nothing to show" />
+						<EmptyState
+							title={t({ fa: "چیزی برای نمایش نیست", en: "Nothing to show" })}
+						/>
 					) : (
 						<div className="overflow-x-auto">
 							<table className="w-full text-sm">
 								<thead>
-									<tr className="border-b border-zinc-100 text-left text-xs uppercase text-zinc-400">
-										<th className="px-5 py-3 font-medium">Day</th>
-										<th className="px-5 py-3 font-medium">Likes</th>
-										<th className="px-5 py-3 font-medium">Follows</th>
-										<th className="px-5 py-3 font-medium">Unfollows</th>
-										<th className="px-5 py-3 font-medium">Comments</th>
-										<th className="px-5 py-3 font-medium">Errors</th>
+									<tr className="border-b border-zinc-100 text-start text-xs uppercase text-zinc-400">
+										<th className="px-5 py-3 font-medium">
+											{t({ fa: "روز", en: "Day" })}
+										</th>
+										<th className="px-5 py-3 font-medium">
+											{t({ fa: "پسندها", en: "Likes" })}
+										</th>
+										<th className="px-5 py-3 font-medium">
+											{t({ fa: "دنبال‌کردن‌ها", en: "Follows" })}
+										</th>
+										<th className="px-5 py-3 font-medium">
+											{t({ fa: "لغو دنبال‌کردن", en: "Unfollows" })}
+										</th>
+										<th className="px-5 py-3 font-medium">
+											{t({ fa: "نظرها", en: "Comments" })}
+										</th>
+										<th className="px-5 py-3 font-medium">
+											{t({ fa: "خطاها", en: "Errors" })}
+										</th>
 									</tr>
 								</thead>
 								<tbody className="divide-y divide-zinc-100">
@@ -194,7 +242,9 @@ function AnalyticsPage() {
 
 				<div className="space-y-6">
 					<Card>
-						<CardHeader title="Actions by type" />
+						<CardHeader
+							title={t({ fa: "اقدامات بر اساس نوع", en: "Actions by type" })}
+						/>
 						<CardBody>
 							<BarBreakdown data={breakdown} />
 						</CardBody>
@@ -202,14 +252,27 @@ function AnalyticsPage() {
 
 					{data.targetCounts ? (
 						<Card>
-							<CardHeader title="Active targets" />
+							<CardHeader
+								title={t({ fa: "اهداف فعال", en: "Active targets" })}
+							/>
 							<CardBody className="flex flex-wrap gap-2">
 								<Badge variant="follow">
-									{data.targetCounts.hashtags} hashtags
+									{t(
+										{ fa: "{count} هشتگ", en: "{count} hashtags" },
+										{ count: data.targetCounts.hashtags },
+									)}
 								</Badge>
-								<Badge variant="comment">{data.targetCounts.users} users</Badge>
+								<Badge variant="comment">
+									{t(
+										{ fa: "{count} کاربر", en: "{count} users" },
+										{ count: data.targetCounts.users },
+									)}
+								</Badge>
 								<Badge variant="story">
-									{data.targetCounts.locations} locations
+									{t(
+										{ fa: "{count} مکان", en: "{count} locations" },
+										{ count: data.targetCounts.locations },
+									)}
 								</Badge>
 							</CardBody>
 						</Card>

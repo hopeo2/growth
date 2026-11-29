@@ -21,6 +21,7 @@ import {
 	getGrowthSettingsFn,
 	saveGrowthSettingsFn,
 } from "@/functions/settings.functions";
+import { useI18n } from "@/lib/i18n-react";
 import { useMutationAction } from "@/lib/use-mutation";
 import { formatDateTime } from "@/lib/utils";
 import type { AccountSummary } from "@/server/accounts.server";
@@ -43,8 +44,6 @@ export const Route = createFileRoute("/_authenticated/settings")({
 	},
 	component: SettingsPage,
 });
-
-const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 type FormState = {
 	enabled: boolean;
@@ -170,15 +169,22 @@ function NumberField({
 function SettingsPage() {
 	const { accounts, accountId, settings } = Route.useLoaderData();
 	const navigate = useNavigate();
+	const { t } = useI18n();
 
 	if (!accountId || !settings) {
 		return (
 			<div className="space-y-6">
-				<PageHeader title="Growth settings" />
+				<PageHeader title={t("nav.settings")} />
 				<Card>
 					<EmptyState
-						title="Add an account first"
-						description="Growth settings are configured per Instagram account."
+						title={t({
+							fa: "اولین حساب را اضافه کنید",
+							en: "Add an account first",
+						})}
+						description={t({
+							fa: "تنظیمات رشد برای هر حساب اینستاگرام جداگانه پیکربندی می‌شود.",
+							en: "Growth settings are configured per Instagram account.",
+						})}
 					/>
 				</Card>
 			</div>
@@ -211,8 +217,19 @@ function SettingsForm({
 }) {
 	const saveSettings = useServerFn(saveGrowthSettingsFn);
 	const { pending, error, setError, run } = useMutationAction();
+	const { t, lang } = useI18n();
 	const [saved, setSaved] = useState(false);
 	const [form, setForm] = useState<FormState>(() => buildForm(settings));
+
+	const weekdayLabels = [
+		t({ fa: "یکشنبه", en: "Sun" }),
+		t({ fa: "دوشنبه", en: "Mon" }),
+		t({ fa: "سه‌شنبه", en: "Tue" }),
+		t({ fa: "چهارشنبه", en: "Wed" }),
+		t({ fa: "پنجشنبه", en: "Thu" }),
+		t({ fa: "جمعه", en: "Fri" }),
+		t({ fa: "شنبه", en: "Sat" }),
+	];
 
 	const patch = (values: Partial<FormState>) =>
 		setForm((current) => ({ ...current, ...values }));
@@ -223,12 +240,20 @@ function SettingsForm({
 
 		if (form.actionDelayMaxSec < form.actionDelayMinSec) {
 			setError(
-				"Maximum delay must be greater than or equal to the minimum delay",
+				t({
+					fa: "حداکثر تأخیر باید بزرگ‌تر یا مساوی حداقل تأخیر باشد.",
+					en: "Maximum delay must be greater than or equal to the minimum delay",
+				}),
 			);
 			return;
 		}
 		if (form.daysOfWeek.length === 0) {
-			setError("Select at least one day of the week");
+			setError(
+				t({
+					fa: "حداقل یک روز هفته را انتخاب کنید.",
+					en: "Select at least one day of the week",
+				}),
+			);
 			return;
 		}
 
@@ -280,8 +305,14 @@ function SettingsForm({
 	return (
 		<form onSubmit={handleSubmit} className="space-y-6">
 			<PageHeader
-				title="Growth settings"
-				description={`Automation behaviour for @${username}`}
+				title={t("nav.settings")}
+				description={t(
+					{
+						fa: "رفتار خودکارسازی برای @{username}",
+						en: "Automation behaviour for @{username}",
+					},
+					{ username },
+				)}
 				action={
 					<div className="flex items-center gap-3">
 						<AccountPicker
@@ -290,62 +321,87 @@ function SettingsForm({
 							onChange={onAccountChange}
 						/>
 						<Button type="submit" loading={pending}>
-							Save settings
+							{t({ fa: "ذخیره تنظیمات", en: "Save settings" })}
 						</Button>
 					</div>
 				}
 			/>
 
 			{error ? <Alert>{error}</Alert> : null}
-			{saved ? <Alert tone="success">Settings saved.</Alert> : null}
+			{saved ? (
+				<Alert tone="success">
+					{t({ fa: "تنظیمات ذخیره شد.", en: "Settings saved." })}
+				</Alert>
+			) : null}
 
 			<Card>
 				<CardHeader
-					title="General"
-					description="Master switch and the automated activities to perform."
+					title={t({ fa: "عمومی", en: "General" })}
+					description={t({
+						fa: "کلید اصلی و فعالیت‌های خودکاری که انجام می‌شود.",
+						en: "Master switch and the automated activities to perform.",
+					})}
 				/>
 				<CardBody className="space-y-4">
 					<Checkbox
-						label="Enable growth automation for this account"
+						label={t({
+							fa: "فعال کردن خودکارسازی رشد برای این حساب",
+							en: "Enable growth automation for this account",
+						})}
 						checked={form.enabled}
 						onChange={(event) => patch({ enabled: event.target.checked })}
 					/>
 					<div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
 						<Checkbox
-							label="Like posts by hashtags"
+							label={t({
+								fa: "پسندیدن پست‌ها بر اساس هشتگ",
+								en: "Like posts by hashtags",
+							})}
 							checked={form.likeByTags}
 							onChange={(event) => patch({ likeByTags: event.target.checked })}
 						/>
 						<Checkbox
-							label="Follow users from hashtags"
+							label={t({
+								fa: "دنبال کردن کاربران از هشتگ‌ها",
+								en: "Follow users from hashtags",
+							})}
 							checked={form.followByTags}
 							onChange={(event) =>
 								patch({ followByTags: event.target.checked })
 							}
 						/>
 						<Checkbox
-							label="Interact with specific users"
+							label={t({
+								fa: "تعامل با کاربران مشخص",
+								en: "Interact with specific users",
+							})}
 							checked={form.interactByUsers}
 							onChange={(event) =>
 								patch({ interactByUsers: event.target.checked })
 							}
 						/>
 						<Checkbox
-							label="Unfollow non-followers"
+							label={t({
+								fa: "لغو دنبال کردن دنبال‌نکننده‌ها",
+								en: "Unfollow non-followers",
+							})}
 							checked={form.unfollowEnabled}
 							onChange={(event) =>
 								patch({ unfollowEnabled: event.target.checked })
 							}
 						/>
 						<Checkbox
-							label="Watch stories"
+							label={t({ fa: "دیدن استوری‌ها", en: "Watch stories" })}
 							checked={form.watchStories}
 							onChange={(event) =>
 								patch({ watchStories: event.target.checked })
 							}
 						/>
 						<Checkbox
-							label="Skip private accounts"
+							label={t({
+								fa: "رد کردن حساب‌های خصوصی",
+								en: "Skip private accounts",
+							})}
 							checked={form.skipPrivateAccounts}
 							onChange={(event) =>
 								patch({ skipPrivateAccounts: event.target.checked })
@@ -357,42 +413,48 @@ function SettingsForm({
 
 			<Card>
 				<CardHeader
-					title="Daily budget"
-					description="Maximum actions spread across the day by the scheduler."
+					title={t({ fa: "بودجه روزانه", en: "Daily budget" })}
+					description={t({
+						fa: "حداکثر اقداماتی که زمان‌بند در طول روز پخش می‌کند.",
+						en: "Maximum actions spread across the day by the scheduler.",
+					})}
 				/>
 				<CardBody className="grid gap-4 sm:grid-cols-3 lg:grid-cols-6">
 					<NumberField
-						label="Runs per day"
+						label={t({ fa: "اجرا در روز", en: "Runs per day" })}
 						value={form.runsPerDay}
 						max={96}
 						onChange={(value) => patch({ runsPerDay: value })}
 					/>
 					<NumberField
-						label="Likes / day"
+						label={t({ fa: "پسند در روز", en: "Likes / day" })}
 						value={form.likesPerDay}
 						max={2000}
 						onChange={(value) => patch({ likesPerDay: value })}
 					/>
 					<NumberField
-						label="Follows / day"
+						label={t({ fa: "دنبال‌کردن در روز", en: "Follows / day" })}
 						value={form.followsPerDay}
 						max={1000}
 						onChange={(value) => patch({ followsPerDay: value })}
 					/>
 					<NumberField
-						label="Unfollows / day"
+						label={t({
+							fa: "لغو دنبال‌کردن در روز",
+							en: "Unfollows / day",
+						})}
 						value={form.unfollowsPerDay}
 						max={1000}
 						onChange={(value) => patch({ unfollowsPerDay: value })}
 					/>
 					<NumberField
-						label="Comments / day"
+						label={t({ fa: "نظر در روز", en: "Comments / day" })}
 						value={form.commentsPerDay}
 						max={500}
 						onChange={(value) => patch({ commentsPerDay: value })}
 					/>
 					<NumberField
-						label="Stories / day"
+						label={t({ fa: "استوری در روز", en: "Stories / day" })}
 						value={form.storiesPerDay}
 						max={500}
 						onChange={(value) => patch({ storiesPerDay: value })}
@@ -401,32 +463,43 @@ function SettingsForm({
 			</Card>
 
 			<Card>
-				<CardHeader title="Per-run behaviour" />
+				<CardHeader
+					title={t({ fa: "رفتار هر اجرا", en: "Per-run behaviour" })}
+				/>
 				<CardBody className="grid gap-4 sm:grid-cols-3">
 					<NumberField
-						label="Interactions per run"
+						label={t({ fa: "تعامل در هر اجرا", en: "Interactions per run" })}
 						value={form.interactionsPerRun}
 						min={1}
 						max={500}
 						onChange={(value) => patch({ interactionsPerRun: value })}
 					/>
 					<NumberField
-						label="Follow percentage"
-						hint="% of visited posts to follow"
+						label={t({ fa: "درصد دنبال‌کردن", en: "Follow percentage" })}
+						hint={t({
+							fa: "درصد پست‌های بازدیدشده برای دنبال کردن",
+							en: "% of visited posts to follow",
+						})}
 						value={form.followPercentage}
 						max={100}
 						onChange={(value) => patch({ followPercentage: value })}
 					/>
 					<NumberField
-						label="Comment percentage"
-						hint="% of visited posts to comment"
+						label={t({ fa: "درصد نظر", en: "Comment percentage" })}
+						hint={t({
+							fa: "درصد پست‌های بازدیدشده برای نظر دادن",
+							en: "% of visited posts to comment",
+						})}
 						value={form.commentPercentage}
 						max={100}
 						onChange={(value) => patch({ commentPercentage: value })}
 					/>
 					<Field
-						label="Comment templates"
-						hint="One per line. InstaPy picks randomly."
+						label={t({ fa: "قالب‌های نظر", en: "Comment templates" })}
+						hint={t({
+							fa: "هر خط یک مورد. InstaPy به‌صورت تصادفی انتخاب می‌کند.",
+							en: "One per line. InstaPy picks randomly.",
+						})}
 						className="sm:col-span-3"
 					>
 						<textarea
@@ -440,39 +513,53 @@ function SettingsForm({
 
 			<Card>
 				<CardHeader
-					title="Filters"
-					description="Audience quality and safety filters."
+					title={t({ fa: "فیلترها", en: "Filters" })}
+					description={t({
+						fa: "فیلترهای کیفیت مخاطب و ایمنی.",
+						en: "Audience quality and safety filters.",
+					})}
 				/>
 				<CardBody className="grid gap-4 sm:grid-cols-3">
-					<Field label="Min followers" hint="Leave empty for no limit">
+					<Field
+						label={t({ fa: "حداقل دنبال‌کننده", en: "Min followers" })}
+						hint={t({
+							fa: "برای بدون محدودیت خالی بگذارید",
+							en: "Leave empty for no limit",
+						})}
+					>
 						<Input
 							type="number"
 							value={form.minFollowers}
 							onChange={(event) => patch({ minFollowers: event.target.value })}
 						/>
 					</Field>
-					<Field label="Max followers">
+					<Field label={t({ fa: "حداکثر دنبال‌کننده", en: "Max followers" })}>
 						<Input
 							type="number"
 							value={form.maxFollowers}
 							onChange={(event) => patch({ maxFollowers: event.target.value })}
 						/>
 					</Field>
-					<Field label="Min following">
+					<Field label={t({ fa: "حداقل دنبال‌شده", en: "Min following" })}>
 						<Input
 							type="number"
 							value={form.minFollowing}
 							onChange={(event) => patch({ minFollowing: event.target.value })}
 						/>
 					</Field>
-					<Field label="Max following">
+					<Field label={t({ fa: "حداکثر دنبال‌شده", en: "Max following" })}>
 						<Input
 							type="number"
 							value={form.maxFollowing}
 							onChange={(event) => patch({ maxFollowing: event.target.value })}
 						/>
 					</Field>
-					<Field label="Max post age (days)">
+					<Field
+						label={t({
+							fa: "حداکثر عمر پست (روز)",
+							en: "Max post age (days)",
+						})}
+					>
 						<Input
 							type="number"
 							value={form.maxPostAgeDays}
@@ -481,22 +568,43 @@ function SettingsForm({
 							}
 						/>
 					</Field>
-					<Field label="Blacklisted tags" hint="One per line, never liked">
+					<Field
+						label={t({ fa: "هشتگ‌های مسدود", en: "Blacklisted tags" })}
+						hint={t({
+							fa: "هر خط یک مورد، هرگز پسندیده نمی‌شود",
+							en: "One per line, never liked",
+						})}
+					>
 						<textarea
+							dir="ltr"
 							className={TEXTAREA_CLASS}
 							value={form.blacklistTags}
 							onChange={(event) => patch({ blacklistTags: event.target.value })}
 						/>
 					</Field>
-					<Field label="Ignored users" hint="One per line">
+					<Field
+						label={t({
+							fa: "کاربران نادیده‌گرفته‌شده",
+							en: "Ignored users",
+						})}
+						hint={t({ fa: "هر خط یک مورد", en: "One per line" })}
+					>
 						<textarea
+							dir="ltr"
 							className={TEXTAREA_CLASS}
 							value={form.ignoreUsers}
 							onChange={(event) => patch({ ignoreUsers: event.target.value })}
 						/>
 					</Field>
-					<Field label="Never include" hint="Friends to never interact with">
+					<Field
+						label={t({ fa: "هرگز شامل نشود", en: "Never include" })}
+						hint={t({
+							fa: "دوستانی که هرگز با آن‌ها تعامل نشود",
+							en: "Friends to never interact with",
+						})}
+					>
 						<textarea
+							dir="ltr"
 							className={TEXTAREA_CLASS}
 							value={form.dontIncludeUsers}
 							onChange={(event) =>
@@ -505,10 +613,17 @@ function SettingsForm({
 						/>
 					</Field>
 					<Field
-						label="Interact-with users"
-						hint="Used by the 'interact by users' activity"
+						label={t({
+							fa: "کاربران برای تعامل",
+							en: "Interact-with users",
+						})}
+						hint={t({
+							fa: "در فعالیت «تعامل با کاربران» استفاده می‌شود",
+							en: "Used by the 'interact by users' activity",
+						})}
 					>
 						<textarea
+							dir="ltr"
 							className={TEXTAREA_CLASS}
 							value={form.interactUsers}
 							onChange={(event) => patch({ interactUsers: event.target.value })}
@@ -519,32 +634,35 @@ function SettingsForm({
 
 			<Card>
 				<CardHeader
-					title="Schedule & pacing"
-					description="When the worker may run and how fast."
+					title={t({ fa: "زمان‌بندی و سرعت", en: "Schedule & pacing" })}
+					description={t({
+						fa: "چه زمانی ورکر می‌تواند اجرا شود و با چه سرعتی.",
+						en: "When the worker may run and how fast.",
+					})}
 				/>
 				<CardBody className="space-y-4">
 					<div className="grid gap-4 sm:grid-cols-4">
 						<NumberField
-							label="Start hour"
+							label={t({ fa: "ساعت شروع", en: "Start hour" })}
 							value={form.workingHoursStart}
 							max={23}
 							onChange={(value) => patch({ workingHoursStart: value })}
 						/>
 						<NumberField
-							label="End hour"
+							label={t({ fa: "ساعت پایان", en: "End hour" })}
 							value={form.workingHoursEnd}
 							max={23}
 							onChange={(value) => patch({ workingHoursEnd: value })}
 						/>
 						<NumberField
-							label="Min delay (sec)"
+							label={t({ fa: "حداقل تأخیر (ثانیه)", en: "Min delay (sec)" })}
 							value={form.actionDelayMinSec}
 							min={1}
 							max={600}
 							onChange={(value) => patch({ actionDelayMinSec: value })}
 						/>
 						<NumberField
-							label="Max delay (sec)"
+							label={t({ fa: "حداکثر تأخیر (ثانیه)", en: "Max delay (sec)" })}
 							value={form.actionDelayMaxSec}
 							min={1}
 							max={600}
@@ -552,20 +670,24 @@ function SettingsForm({
 						/>
 					</div>
 					<Field
-						label="Timezone"
-						hint="IANA timezone, e.g. Europe/Berlin or Asia/Tehran"
+						label={t({ fa: "منطقه زمانی", en: "Timezone" })}
+						hint={t({
+							fa: "منطقه زمانی IANA، مثلاً Europe/Berlin یا Asia/Tehran",
+							en: "IANA timezone, e.g. Europe/Berlin or Asia/Tehran",
+						})}
 					>
 						<Input
+							dir="ltr"
 							value={form.timezone}
 							onChange={(event) => patch({ timezone: event.target.value })}
 						/>
 					</Field>
 					<div>
 						<span className="mb-1.5 block text-xs font-medium text-zinc-700">
-							Active days
+							{t({ fa: "روزهای فعال", en: "Active days" })}
 						</span>
 						<div className="flex flex-wrap gap-3">
-							{WEEKDAYS.map((day, index) => (
+							{weekdayLabels.map((day, index) => (
 								<Checkbox
 									key={day}
 									label={day}
@@ -581,14 +703,17 @@ function SettingsForm({
 						</div>
 					</div>
 					<p className="text-xs text-zinc-400">
-						Last saved {formatDateTime(settings.updatedAt)}
+						{t(
+							{ fa: "آخرین ذخیره {date}", en: "Last saved {date}" },
+							{ date: formatDateTime(settings.updatedAt, lang) },
+						)}
 					</p>
 				</CardBody>
 			</Card>
 
 			<div className="flex justify-end">
 				<Button type="submit" loading={pending}>
-					Save settings
+					{t({ fa: "ذخیره تنظیمات", en: "Save settings" })}
 				</Button>
 			</div>
 		</form>

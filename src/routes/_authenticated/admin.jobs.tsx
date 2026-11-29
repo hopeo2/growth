@@ -11,8 +11,10 @@ import {
 	PageHeader,
 } from "@/components/ui";
 import { forceJobActionFn, listAllJobsFn } from "@/functions/admin.functions";
+import { jobTypeText, statusText } from "@/lib/i18n";
+import { useI18n } from "@/lib/i18n-react";
 import { useMutationAction } from "@/lib/use-mutation";
-import { formatDateTime, relativeTime, statusLabel } from "@/lib/utils";
+import { formatDateTime, relativeTime } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/admin/jobs")({
 	loader: () => listAllJobsFn(),
@@ -23,42 +25,68 @@ function AdminJobsPage() {
 	const jobs = Route.useLoaderData();
 	const forceAction = useServerFn(forceJobActionFn);
 	const { pending, error, run } = useMutationAction();
+	const { t, lang } = useI18n();
 
 	return (
 		<div className="space-y-6">
 			<PageHeader
-				title="Jobs"
-				description="Inspect and intervene in the automation queue."
+				title={t("nav.jobs")}
+				description={t({
+					fa: "بررسی و مداخله در صف خودکارسازی.",
+					en: "Inspect and intervene in the automation queue.",
+				})}
 			/>
 
 			{error ? <Alert>{error}</Alert> : null}
 
 			<Card>
-				<CardHeader title={`${jobs.length} job(s)`} />
+				<CardHeader
+					title={t(
+						{ fa: "{count} کار", en: "{count} job(s)" },
+						{ count: jobs.length },
+					)}
+				/>
 				{jobs.length === 0 ? (
 					<EmptyState
-						title="Queue is empty"
-						description="Jobs appear when users enqueue runs or the scheduler fires."
+						title={t({ fa: "صف خالی است", en: "Queue is empty" })}
+						description={t({
+							fa: "کارها زمانی ظاهر می‌شوند که کاربران اجرا را در صف بگذارند یا زمان‌بند فعال شود.",
+							en: "Jobs appear when users enqueue runs or the scheduler fires.",
+						})}
 					/>
 				) : (
 					<div className="overflow-x-auto">
 						<table className="w-full text-sm">
 							<thead>
-								<tr className="border-b border-zinc-100 text-left text-xs uppercase text-zinc-400">
-									<th className="px-5 py-3 font-medium">Type</th>
-									<th className="px-5 py-3 font-medium">Status</th>
-									<th className="px-5 py-3 font-medium">Progress</th>
-									<th className="px-5 py-3 font-medium">Attempts</th>
-									<th className="px-5 py-3 font-medium">Created</th>
-									<th className="px-5 py-3 font-medium">Worker</th>
-									<th className="px-5 py-3 font-medium text-right">Actions</th>
+								<tr className="border-b border-zinc-100 text-start text-xs uppercase text-zinc-400">
+									<th className="px-5 py-3 font-medium">
+										{t({ fa: "نوع", en: "Type" })}
+									</th>
+									<th className="px-5 py-3 font-medium">
+										{t({ fa: "وضعیت", en: "Status" })}
+									</th>
+									<th className="px-5 py-3 font-medium">
+										{t({ fa: "پیشرفت", en: "Progress" })}
+									</th>
+									<th className="px-5 py-3 font-medium">
+										{t({ fa: "تلاش‌ها", en: "Attempts" })}
+									</th>
+									<th className="px-5 py-3 font-medium">
+										{t({ fa: "ایجاد", en: "Created" })}
+									</th>
+									<th className="px-5 py-3 font-medium">
+										{t({ fa: "ورکر", en: "Worker" })}
+									</th>
+									<th className="px-5 py-3 text-end font-medium">
+										{t({ fa: "اقدامات", en: "Actions" })}
+									</th>
 								</tr>
 							</thead>
 							<tbody className="divide-y divide-zinc-100">
 								{jobs.map((job) => (
 									<tr key={job.id}>
 										<td className="px-5 py-3 text-zinc-800">
-											{job.type.replace("_", " ")}
+											{t(jobTypeText(job.type))}
 											{job.error ? (
 												<p className="max-w-xs truncate text-xs text-red-600">
 													{job.error}
@@ -67,7 +95,7 @@ function AdminJobsPage() {
 										</td>
 										<td className="px-5 py-3">
 											<Badge variant={job.status}>
-												{statusLabel(job.status)}
+												{t(statusText(job.status))}
 											</Badge>
 										</td>
 										<td className="px-5 py-3 text-zinc-600">{job.progress}%</td>
@@ -75,9 +103,9 @@ function AdminJobsPage() {
 											{job.attempts}/{job.maxAttempts}
 										</td>
 										<td className="px-5 py-3 text-zinc-500">
-											{relativeTime(job.createdAt)}
+											{relativeTime(job.createdAt, lang)}
 											<span className="block text-xs text-zinc-400">
-												{formatDateTime(job.createdAt)}
+												{formatDateTime(job.createdAt, lang)}
 											</span>
 										</td>
 										<td className="px-5 py-3 text-zinc-500">
@@ -97,7 +125,7 @@ function AdminJobsPage() {
 														)
 													}
 												>
-													Retry
+													{t("common.retry")}
 												</Button>
 												<Button
 													size="sm"
@@ -111,7 +139,7 @@ function AdminJobsPage() {
 														)
 													}
 												>
-													Cancel
+													{t("common.cancel")}
 												</Button>
 											</div>
 										</td>

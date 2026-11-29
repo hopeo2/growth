@@ -2,7 +2,7 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 
 import { getDb, growthSettings, instagramAccounts } from "@/db";
 import { encryptSecret } from "@/lib/crypto.server";
-import { enqueueJob } from "./jobs.server";
+import { enqueueJob, expireStaleCodeJobs } from "./jobs.server";
 import { getServiceSettings } from "./service.server";
 
 /** Columns that are safe to send to the browser (never `credentials`). */
@@ -39,6 +39,7 @@ export interface AccountSummary {
 
 export async function listAccounts(userId: string): Promise<AccountSummary[]> {
 	const db = getDb();
+	await expireStaleCodeJobs();
 	const accounts = await db
 		.select(publicColumns)
 		.from(instagramAccounts)

@@ -7,6 +7,7 @@ import {
 import { useServerFn } from "@tanstack/react-start";
 import { type FormEvent, useEffect, useState } from "react";
 
+import { LoginStatusCard } from "@/components/login-status-card";
 import { RunJobButton } from "@/components/run-job-button";
 import { SecurityCheckCard } from "@/components/security-check-card";
 import {
@@ -33,13 +34,10 @@ import {
 	getWorkerPresenceFn,
 	listAccountJobsFn,
 } from "@/functions/jobs.functions";
+import { jobTypeText, statusText } from "@/lib/i18n";
+import { useI18n } from "@/lib/i18n-react";
 import { useMutationAction } from "@/lib/use-mutation";
-import {
-	formatDateTime,
-	formatNumber,
-	relativeTime,
-	statusLabel,
-} from "@/lib/utils";
+import { formatDateTime, formatNumber, relativeTime } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/accounts/$accountId")({
 	loader: async ({ params }) => {
@@ -54,6 +52,13 @@ export const Route = createFileRoute("/_authenticated/accounts/$accountId")({
 	component: AccountDetailPage,
 });
 
+const ACTIVE_JOB_STATUSES = new Set([
+	"queued",
+	"running",
+	"awaiting_code",
+	"security_check",
+]);
+
 function AccountDetailPage() {
 	const { account, jobs, workerPresence } = Route.useLoaderData();
 	const router = useRouter();
@@ -61,23 +66,28 @@ function AccountDetailPage() {
 	const updateCredentials = useServerFn(updateAccountCredentialsFn);
 	const deleteAccount = useServerFn(deleteAccountFn);
 	const { pending, error, run } = useMutationAction();
+	const { t, lang } = useI18n();
 	const [password, setPassword] = useState("");
 	const [proxy, setProxy] = useState(account.proxyUrl ?? "");
 
 	const queuedJobs = jobs.filter((job) => job.status === "queued").length;
 	const awaitingJob = jobs.find((job) => job.status === "awaiting_code");
 	const securityJob = jobs.find((job) => job.status === "security_check");
+	const activeLoginJob = jobs.find(
+		(job) => job.type === "login_check" && ACTIVE_JOB_STATUSES.has(job.status),
+	);
+	const hasActiveJob = jobs.some((job) => ACTIVE_JOB_STATUSES.has(job.status));
 	const waitingForWorker = queuedJobs > 0 && workerPresence.online === 0;
 
-	// While Instagram is waiting for a code, refresh so the card disappears as
-	// soon as the worker picks the code up.
+	// Keep the page live while the worker is doing something: the login status,
+	// the verification card and the job table all update on their own.
 	useEffect(() => {
-		if (!awaitingJob) return;
+		if (!hasActiveJob) return;
 		const timer = window.setInterval(() => {
 			void router.invalidate();
 		}, 5000);
 		return () => window.clearInterval(timer);
-	}, [awaitingJob, router]);
+	}, [hasActiveJob, router]);
 
 	async function handlePassword(event: FormEvent) {
 		event.preventDefault();
@@ -114,7 +124,15 @@ function AccountDetailPage() {
 
 	async function handleDelete() {
 		if (
-			!window.confirm(`Delete @${account.username}? This cannot be undone.`)
+			!window.confirm(
+				t(
+					{
+						fa: "حساب @{username} حذف شود؟ این کار قابل بازگشت نیست.",
+						en: "Delete @{username}? This cannot be undone.",
+					},
+					{ username: account.username },
+				),
+			)
 		) {
 			return;
 		}
@@ -131,28 +149,30 @@ function AccountDetailPage() {
 					to="/accounts"
 					className="text-sm text-zinc-500 hover:text-zinc-800"
 				>
-					← Accounts
+					{lang === "fa" ? "→" : "←"} {t("nav.accounts")}
 				</Link>
 			</div>
 
 			<PageHeader
 				title={`@${account.username}`}
-				description={`Added ${formatDateTime(account.createdAt)}`}
+				description={t(
+					{ fa: "اضافه شده در {date}", en: "Added {date}" },
+					{ date: formatDateTime(account.createdAt, lang) },
+				)}
 				action={
 					<div className="flex flex-wrap gap-2">
-						<RunJobButton accountId={account.id} label="Run growth" />
 						<RunJobButton
 							accountId={account.id}
-							type="login_check"
-							label="Verify login"
-							variant="outline"
+							label={t({ fa: "اجرای رشد", en: "Run growth" })}
 						/>
 						<Button
 							variant="outline"
 							onClick={handleToggleStatus}
 							loading={pending}
 						>
-							{account.status === "paused" ? "Resume" : "Pause"}
+							{account.status === "paused"
+								? t({ fa: "ادامه", en: "Resume" })
+								: t({ fa: "توقف", en: "Pause" })}
 						</Button>
 					</div>
 				}
@@ -161,134 +181,28 @@ function AccountDetailPage() {
 			{error ? <Alert>{error}</Alert> : null}
 			{waitingForWorker ? (
 				<Alert tone="info">
-					{queuedJobs === 1 ? "1 job is" : `${queuedJobs} jobs are`} queued, but
-					no worker is online to run them. Start the worker with{" "}
+					{t(
+						{
+							fa: "{count} کار در صف است، اما هیچ ورکری آنلاین نیست. ورکر را با دستور زیر اجرا کنید:",
+							en: "{count} job(s) queued, but no worker is online to run them. Start the worker with",
+						},
+						{ count: queuedJobs },
+					)}{" "}
 					<code className="rounded bg-white/60 px-1 py-0.5 font-mono text-xs">
 						npm run worker
 					</code>
-					— see <code className="font-mono text-xs">worker/README.md</code>.
+					— {t({ fa: "راهنما:", en: "see" })}{" "}
+					<code className="font-mono text-xs">worker/README.md</code>.
 				</Alert>
 			) : null}
-			{account.lastError ? (
-				<Alert tone="warning">Last error: {account.lastError}</Alert>
-			) : null}
 
-			<div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-				<StatCard
-					label="Status"
-					value={
-						<Badge variant={account.status}>
-							{statusLabel(account.status)}
-						</Badge>
-					}
-					icon="🔐"
-				/>
-				<StatCard
-					label="Followers"
-					value={formatNumber(account.followers)}
-					icon="❤️"
-					tone="amber"
-				/>
-				<StatCard
-					label="Following"
-					value={formatNumber(account.following)}
-					icon="➡️"
-				/>
-				<StatCard label="Posts" value={formatNumber(account.posts)} icon="🖼️" />
-			</div>
-
-			<div className="grid gap-6 lg:grid-cols-2">
-				<Card>
-					<CardHeader
-						title="Growth configuration"
-						description="Daily limits, targets and filters for this account."
-					/>
-					<CardBody className="space-y-3 text-sm">
-						<div className="flex items-center justify-between">
-							<span className="text-zinc-500">Growth automation</span>
-							<Badge variant={account.growthEnabled ? "active" : "paused"}>
-								{account.growthEnabled ? "Enabled" : "Disabled"}
-							</Badge>
-						</div>
-						<div className="flex items-center justify-between">
-							<span className="text-zinc-500">Last run</span>
-							<span className="text-zinc-700">
-								{account.lastRunAt ? relativeTime(account.lastRunAt) : "never"}
-							</span>
-						</div>
-						<div className="flex items-center justify-between">
-							<span className="text-zinc-500">Last login</span>
-							<span className="text-zinc-700">
-								{account.lastLoginAt
-									? relativeTime(account.lastLoginAt)
-									: "never"}
-							</span>
-						</div>
-						<div className="flex gap-2 pt-2">
-							<Link
-								to="/settings"
-								search={{ account: account.id }}
-								className="rounded-lg bg-indigo-600 px-3.5 py-2 text-sm font-medium text-white hover:bg-indigo-500"
-							>
-								Growth settings
-							</Link>
-							<Link
-								to="/targets"
-								search={{ account: account.id }}
-								className="rounded-lg border border-zinc-300 px-3.5 py-2 text-sm font-medium text-zinc-700 hover:bg-zinc-50"
-							>
-								Targets
-							</Link>
-						</div>
-					</CardBody>
-				</Card>
-
-				<div className="space-y-6">
-					<Card>
-						<CardHeader
-							title="Update password"
-							description="Replace the stored Instagram password."
-						/>
-						<CardBody>
-							<form onSubmit={handlePassword} className="flex items-end gap-3">
-								<Field label="New password" className="flex-1">
-									<Input
-										type="password"
-										required
-										value={password}
-										onChange={(event) => setPassword(event.target.value)}
-										placeholder="••••••••"
-									/>
-								</Field>
-								<Button type="submit" loading={pending}>
-									Save
-								</Button>
-							</form>
-						</CardBody>
-					</Card>
-
-					<Card>
-						<CardHeader
-							title="Proxy"
-							description="Route requests through a proxy."
-						/>
-						<CardBody>
-							<form onSubmit={handleProxy} className="flex items-end gap-3">
-								<Field label="Proxy URL" className="flex-1">
-									<Input
-										value={proxy}
-										onChange={(event) => setProxy(event.target.value)}
-										placeholder="socks5://user:pass@host:1080"
-									/>
-								</Field>
-								<Button type="submit" variant="outline" loading={pending}>
-									Save
-								</Button>
-							</form>
-						</CardBody>
-					</Card>
-				</div>
-			</div>
+			<LoginStatusCard
+				accountId={account.id}
+				status={account.status}
+				lastLoginAt={account.lastLoginAt}
+				lastError={account.lastError}
+				activeJobStatus={activeLoginJob?.status ?? null}
+			/>
 
 			{awaitingJob ? (
 				<VerificationCodeForm
@@ -306,36 +220,194 @@ function AccountDetailPage() {
 				/>
 			) : null}
 
+			<div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+				<StatCard
+					label={t({ fa: "وضعیت", en: "Status" })}
+					value={
+						<Badge variant={account.status}>
+							{t(statusText(account.status))}
+						</Badge>
+					}
+					icon="🔐"
+				/>
+				<StatCard
+					label={t({ fa: "دنبال‌کننده‌ها", en: "Followers" })}
+					value={formatNumber(account.followers)}
+					icon="❤️"
+					tone="amber"
+				/>
+				<StatCard
+					label={t({ fa: "دنبال‌شده", en: "Following" })}
+					value={formatNumber(account.following)}
+					icon="➡️"
+				/>
+				<StatCard
+					label={t({ fa: "پست‌ها", en: "Posts" })}
+					value={formatNumber(account.posts)}
+					icon="🖼️"
+				/>
+			</div>
+
+			<div className="grid gap-6 lg:grid-cols-2">
+				<Card>
+					<CardHeader
+						title={t({ fa: "تنظیمات رشد", en: "Growth configuration" })}
+						description={t({
+							fa: "محدودیت‌های روزانه، اهداف و فیلترهای این حساب.",
+							en: "Daily limits, targets and filters for this account.",
+						})}
+					/>
+					<CardBody className="space-y-3 text-sm">
+						<div className="flex items-center justify-between">
+							<span className="text-zinc-500">
+								{t({ fa: "خودکارسازی رشد", en: "Growth automation" })}
+							</span>
+							<Badge variant={account.growthEnabled ? "active" : "paused"}>
+								{account.growthEnabled
+									? t("common.enabled")
+									: t("common.disabled")}
+							</Badge>
+						</div>
+						<div className="flex items-center justify-between">
+							<span className="text-zinc-500">
+								{t({ fa: "آخرین اجرا", en: "Last run" })}
+							</span>
+							<span className="text-zinc-700">
+								{account.lastRunAt
+									? relativeTime(account.lastRunAt, lang)
+									: t("common.never")}
+							</span>
+						</div>
+						<div className="flex items-center justify-between">
+							<span className="text-zinc-500">
+								{t({ fa: "آخرین ورود", en: "Last login" })}
+							</span>
+							<span className="text-zinc-700">
+								{account.lastLoginAt
+									? relativeTime(account.lastLoginAt, lang)
+									: t("common.never")}
+							</span>
+						</div>
+						<div className="flex flex-wrap gap-2 pt-2">
+							<Link
+								to="/settings"
+								search={{ account: account.id }}
+								className="rounded-lg bg-indigo-600 px-3.5 py-2 text-sm font-medium text-white hover:bg-indigo-500"
+							>
+								{t("nav.settings")}
+							</Link>
+							<Link
+								to="/targets"
+								search={{ account: account.id }}
+								className="rounded-lg border border-zinc-300 px-3.5 py-2 text-sm font-medium text-zinc-700 hover:bg-zinc-50"
+							>
+								{t("nav.targets")}
+							</Link>
+						</div>
+					</CardBody>
+				</Card>
+
+				<div className="space-y-6">
+					<Card>
+						<CardHeader
+							title={t({ fa: "به‌روزرسانی رمز عبور", en: "Update password" })}
+							description={t({
+								fa: "رمز عبور ذخیره‌شده اینستاگرام را جایگزین کنید.",
+								en: "Replace the stored Instagram password.",
+							})}
+						/>
+						<CardBody>
+							<form onSubmit={handlePassword} className="flex items-end gap-3">
+								<Field
+									label={t({ fa: "رمز عبور جدید", en: "New password" })}
+									className="flex-1"
+								>
+									<Input
+										type="password"
+										required
+										dir="ltr"
+										value={password}
+										onChange={(event) => setPassword(event.target.value)}
+										placeholder="••••••••"
+									/>
+								</Field>
+								<Button type="submit" loading={pending}>
+									{t("common.save")}
+								</Button>
+							</form>
+						</CardBody>
+					</Card>
+
+					<Card>
+						<CardHeader
+							title={t({ fa: "پروکسی", en: "Proxy" })}
+							description={t({
+								fa: "درخواست‌ها را از طریق یک پروکسی ارسال کنید.",
+								en: "Route requests through a proxy.",
+							})}
+						/>
+						<CardBody>
+							<form onSubmit={handleProxy} className="flex items-end gap-3">
+								<Field
+									label={t({ fa: "آدرس پروکسی", en: "Proxy URL" })}
+									className="flex-1"
+								>
+									<Input
+										dir="ltr"
+										value={proxy}
+										onChange={(event) => setProxy(event.target.value)}
+										placeholder="socks5://user:pass@host:1080"
+									/>
+								</Field>
+								<Button type="submit" variant="outline" loading={pending}>
+									{t("common.save")}
+								</Button>
+							</form>
+						</CardBody>
+					</Card>
+				</div>
+			</div>
+
 			<Card>
-				<CardHeader title="Recent jobs" />
+				<CardHeader title={t({ fa: "کارهای اخیر", en: "Recent jobs" })} />
 				{jobs.length === 0 ? (
-					<EmptyState title="No jobs yet" />
+					<EmptyState title={t({ fa: "هنوز کاری نیست", en: "No jobs yet" })} />
 				) : (
 					<div className="overflow-x-auto">
 						<table className="w-full text-sm">
 							<thead>
-								<tr className="border-b border-zinc-100 text-left text-xs uppercase text-zinc-400">
-									<th className="px-5 py-3 font-medium">Type</th>
-									<th className="px-5 py-3 font-medium">Status</th>
-									<th className="px-5 py-3 font-medium">Progress</th>
-									<th className="px-5 py-3 font-medium">Created</th>
-									<th className="px-5 py-3 font-medium">Error</th>
+								<tr className="border-b border-zinc-100 text-start text-xs uppercase text-zinc-400">
+									<th className="px-5 py-3 font-medium">
+										{t({ fa: "نوع", en: "Type" })}
+									</th>
+									<th className="px-5 py-3 font-medium">
+										{t({ fa: "وضعیت", en: "Status" })}
+									</th>
+									<th className="px-5 py-3 font-medium">
+										{t({ fa: "پیشرفت", en: "Progress" })}
+									</th>
+									<th className="px-5 py-3 font-medium">
+										{t({ fa: "ایجاد", en: "Created" })}
+									</th>
+									<th className="px-5 py-3 font-medium">
+										{t({ fa: "خطا", en: "Error" })}
+									</th>
 								</tr>
 							</thead>
 							<tbody className="divide-y divide-zinc-100">
 								{jobs.map((job) => (
 									<tr key={job.id}>
 										<td className="px-5 py-3 text-zinc-800">
-											{job.type.replace("_", " ")}
+											{t(jobTypeText(job.type))}
 										</td>
 										<td className="px-5 py-3">
 											<Badge variant={job.status}>
-												{statusLabel(job.status)}
+												{t(statusText(job.status))}
 											</Badge>
 										</td>
 										<td className="px-5 py-3 text-zinc-600">{job.progress}%</td>
 										<td className="px-5 py-3 text-zinc-500">
-											{formatDateTime(job.createdAt)}
+											{formatDateTime(job.createdAt, lang)}
 										</td>
 										<td className="px-5 py-3 text-xs text-red-600">
 											{job.error ? job.error.slice(0, 80) : "—"}
@@ -349,13 +421,16 @@ function AccountDetailPage() {
 			</Card>
 
 			<Card>
-				<CardHeader title="Danger zone" />
-				<CardBody className="flex items-center justify-between gap-4">
+				<CardHeader title={t({ fa: "منطقه خطر", en: "Danger zone" })} />
+				<CardBody className="flex flex-wrap items-center justify-between gap-4">
 					<p className="text-sm text-zinc-500">
-						Deleting the account removes its settings, targets, jobs and logs.
+						{t({
+							fa: "حذف حساب، تنظیمات، اهداف، کارها و گزارش‌های آن را پاک می‌کند.",
+							en: "Deleting the account removes its settings, targets, jobs and logs.",
+						})}
 					</p>
 					<Button variant="danger" onClick={handleDelete} loading={pending}>
-						Delete account
+						{t({ fa: "حذف حساب", en: "Delete account" })}
 					</Button>
 				</CardBody>
 			</Card>

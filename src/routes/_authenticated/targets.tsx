@@ -24,6 +24,7 @@ import {
 	removeTargetFn,
 	toggleTargetFn,
 } from "@/functions/targets.functions";
+import { useI18n } from "@/lib/i18n-react";
 import { useMutationAction } from "@/lib/use-mutation";
 import type { AccountSummary } from "@/server/accounts.server";
 
@@ -48,24 +49,25 @@ export const Route = createFileRoute("/_authenticated/targets")({
 
 type TargetKind = "hashtag" | "username" | "location";
 
-const KIND_LABELS: Record<TargetKind, string> = {
-	hashtag: "Hashtags",
-	username: "Audience (users)",
-	location: "Locations",
-};
-
 function TargetsPage() {
 	const { accounts, accountId, targets } = Route.useLoaderData();
 	const navigate = useNavigate();
+	const { t } = useI18n();
 
 	if (!accountId) {
 		return (
 			<div className="space-y-6">
-				<PageHeader title="Targets" />
+				<PageHeader title={t("nav.targets")} />
 				<Card>
 					<EmptyState
-						title="Add an account first"
-						description="Hashtags and audiences are configured per account."
+						title={t({
+							fa: "اولین حساب را اضافه کنید",
+							en: "Add an account first",
+						})}
+						description={t({
+							fa: "هشتگ‌ها و مخاطبان برای هر حساب جداگانه تنظیم می‌شوند.",
+							en: "Hashtags and audiences are configured per account.",
+						})}
 					/>
 				</Card>
 			</div>
@@ -100,10 +102,23 @@ function TargetsManager({
 	const removeTarget = useServerFn(removeTargetFn);
 	const toggleTarget = useServerFn(toggleTargetFn);
 	const { pending, error, run } = useMutationAction();
+	const { t } = useI18n();
 
 	const [kind, setKind] = useState<TargetKind>("hashtag");
 	const [value, setValue] = useState("");
 	const [bulk, setBulk] = useState("");
+
+	const kindLabels: Record<TargetKind, string> = {
+		hashtag: t({ fa: "هشتگ‌ها", en: "Hashtags" }),
+		username: t({ fa: "مخاطبان (کاربران)", en: "Audience (users)" }),
+		location: t({ fa: "مکان‌ها", en: "Locations" }),
+	};
+
+	const kindSingular: Record<TargetKind, string> = {
+		hashtag: t({ fa: "هشتگ", en: "hashtag" }),
+		username: t({ fa: "کاربر", en: "user" }),
+		location: t({ fa: "مکان", en: "location" }),
+	};
 
 	async function handleAdd(event: FormEvent) {
 		event.preventDefault();
@@ -137,8 +152,14 @@ function TargetsManager({
 	return (
 		<div className="space-y-6">
 			<PageHeader
-				title="Targets"
-				description={`Hashtags and audiences for @${username}`}
+				title={t("nav.targets")}
+				description={t(
+					{
+						fa: "هشتگ‌ها و مخاطبان برای @{username}",
+						en: "Hashtags and audiences for @{username}",
+					},
+					{ username },
+				)}
 				action={
 					<AccountPicker
 						accounts={accounts}
@@ -152,24 +173,37 @@ function TargetsManager({
 
 			<Card>
 				<CardHeader
-					title="Add a target"
-					description="Hashtags drive likes/follows; users power the interact activity."
+					title={t({ fa: "افزودن هدف", en: "Add a target" })}
+					description={t({
+						fa: "هشتگ‌ها پسندیدن/دنبال‌کردن را هدایت می‌کنند؛ کاربران فعالیت تعامل را فعال می‌کنند.",
+						en: "Hashtags drive likes/follows; users power the interact activity.",
+					})}
 				/>
 				<CardBody className="space-y-5">
 					<form onSubmit={handleAdd} className="flex flex-wrap items-end gap-3">
-						<Field label="Type">
+						<Field label={t({ fa: "نوع", en: "Type" })}>
 							<Select
 								value={kind}
 								onChange={(event) => setKind(event.target.value as TargetKind)}
 							>
-								<option value="hashtag">Hashtag</option>
-								<option value="username">User</option>
-								<option value="location">Location</option>
+								<option value="hashtag">
+									{t({ fa: "هشتگ", en: "Hashtag" })}
+								</option>
+								<option value="username">
+									{t({ fa: "کاربر", en: "User" })}
+								</option>
+								<option value="location">
+									{t({ fa: "مکان", en: "Location" })}
+								</option>
 							</Select>
 						</Field>
-						<Field label="Value" className="min-w-56 flex-1">
+						<Field
+							label={t({ fa: "مقدار", en: "Value" })}
+							className="min-w-56 flex-1"
+						>
 							<Input
 								required
+								dir="ltr"
 								value={value}
 								onChange={(event) => setValue(event.target.value)}
 								placeholder={
@@ -182,16 +216,20 @@ function TargetsManager({
 							/>
 						</Field>
 						<Button type="submit" loading={pending}>
-							Add target
+							{t({ fa: "افزودن هدف", en: "Add target" })}
 						</Button>
 					</form>
 
 					<div className="border-t border-zinc-100 pt-4">
 						<Field
-							label="Bulk add hashtags"
-							hint="One per line or comma separated"
+							label={t({ fa: "افزودن گروهی هشتگ", en: "Bulk add hashtags" })}
+							hint={t({
+								fa: "هر خط یک مورد یا جداشده با کاما",
+								en: "One per line or comma separated",
+							})}
 						>
 							<textarea
+								dir="ltr"
 								className="min-h-20 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm shadow-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
 								value={bulk}
 								onChange={(event) => setBulk(event.target.value)}
@@ -205,7 +243,7 @@ function TargetsManager({
 								onClick={handleBulkAdd}
 								loading={pending}
 							>
-								Add hashtags
+								{t({ fa: "افزودن هشتگ‌ها", en: "Add hashtags" })}
 							</Button>
 						</div>
 					</div>
@@ -215,22 +253,32 @@ function TargetsManager({
 			{(Object.keys(grouped) as TargetKind[]).map((groupKind) => (
 				<Card key={groupKind}>
 					<CardHeader
-						title={KIND_LABELS[groupKind]}
-						description={`${grouped[groupKind].length} target(s)`}
+						title={kindLabels[groupKind]}
+						description={t(
+							{ fa: "{count} هدف", en: "{count} target(s)" },
+							{ count: grouped[groupKind].length },
+						)}
 					/>
 					<CardBody>
 						{grouped[groupKind].length === 0 ? (
 							<p className="text-sm text-zinc-500">
-								No {groupKind} targets yet.
+								{t(
+									{
+										fa: "هنوز هدفی از نوع {kind} نیست.",
+										en: "No {kind} targets yet.",
+									},
+									{ kind: kindSingular[groupKind] },
+								)}
 							</p>
 						) : (
 							<div className="flex flex-wrap gap-2">
 								{grouped[groupKind].map((target) => (
 									<span
 										key={target.id}
-										className="inline-flex items-center gap-2 rounded-lg border border-zinc-200 bg-zinc-50 py-1 pl-3 pr-1 text-sm"
+										className="inline-flex items-center gap-2 rounded-lg border border-zinc-200 bg-zinc-50 py-1 pe-1 ps-3 text-sm"
 									>
 										<span
+											dir={target.kind === "hashtag" ? "ltr" : undefined}
 											className={
 												target.enabled
 													? "text-zinc-800"
@@ -242,7 +290,9 @@ function TargetsManager({
 												: target.value}
 										</span>
 										{!target.enabled ? (
-											<Badge variant="paused">off</Badge>
+											<Badge variant="paused">
+												{t({ fa: "خاموش", en: "off" })}
+											</Badge>
 										) : null}
 										<button
 											type="button"
@@ -259,7 +309,9 @@ function TargetsManager({
 											}
 											className="rounded-md px-2 py-0.5 text-xs text-zinc-500 hover:bg-zinc-200"
 										>
-											{target.enabled ? "Disable" : "Enable"}
+											{target.enabled
+												? t({ fa: "غیرفعال", en: "Disable" })
+												: t({ fa: "فعال", en: "Enable" })}
 										</button>
 										<button
 											type="button"
@@ -272,7 +324,7 @@ function TargetsManager({
 											}
 											className="rounded-md px-2 py-0.5 text-xs text-red-600 hover:bg-red-50"
 										>
-											Remove
+											{t({ fa: "حذف", en: "Remove" })}
 										</button>
 									</span>
 								))}

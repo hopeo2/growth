@@ -1,3 +1,5 @@
+import { type Lang, localeFor } from "@/lib/i18n";
+
 export function cn(
 	...classes: Array<string | false | null | undefined>
 ): string {
@@ -27,10 +29,11 @@ function toDate(value: Date | string | null | undefined): Date | null {
 
 export function formatDateTime(
 	value: Date | string | null | undefined,
+	lang: Lang = "en",
 ): string {
 	const date = toDate(value);
 	if (!date) return "—";
-	return date.toLocaleString("en-GB", {
+	return date.toLocaleString(localeFor(lang), {
 		year: "numeric",
 		month: "short",
 		day: "2-digit",
@@ -39,20 +42,28 @@ export function formatDateTime(
 	});
 }
 
-export function formatDay(value: Date | string | null | undefined): string {
+export function formatDay(
+	value: Date | string | null | undefined,
+	lang: Lang = "en",
+): string {
 	const date = toDate(value);
 	if (!date) return "—";
-	return date.toLocaleDateString("en-GB", {
+	return date.toLocaleDateString(localeFor(lang), {
 		month: "short",
 		day: "2-digit",
 	});
 }
 
-export function relativeTime(value: Date | string | null | undefined): string {
+export function relativeTime(
+	value: Date | string | null | undefined,
+	lang: Lang = "en",
+): string {
 	const date = toDate(value);
-	if (!date) return "never";
+	if (!date) return lang === "fa" ? "هرگز" : "never";
 	const diffSeconds = Math.round((date.getTime() - Date.now()) / 1000);
-	const formatter = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+	const formatter = new Intl.RelativeTimeFormat(lang === "fa" ? "fa" : "en", {
+		numeric: "auto",
+	});
 	const thresholds: Array<[Intl.RelativeTimeFormatUnit, number]> = [
 		["second", 60],
 		["minute", 60],
@@ -68,33 +79,6 @@ export function relativeTime(value: Date | string | null | undefined): string {
 		amount /= limit;
 	}
 	return formatter.format(Math.round(amount), "year");
-}
-
-const STATUS_LABELS: Record<string, string> = {
-	pending: "Pending",
-	active: "Active",
-	paused: "Paused",
-	error: "Error",
-	verification_required: "Verification required",
-	queued: "Queued",
-	running: "Running",
-	awaiting_code: "Code required",
-	security_check: "Security check",
-	succeeded: "Succeeded",
-	failed: "Failed",
-	canceled: "Canceled",
-	suspended: "Suspended",
-	online: "Online",
-	idle: "Idle",
-	busy: "Busy",
-	offline: "Offline",
-	user: "User",
-	admin: "Admin",
-};
-
-export function statusLabel(status: string | null | undefined): string {
-	if (!status) return "—";
-	return STATUS_LABELS[status] ?? status;
 }
 
 export function errorMessage(error: unknown): string {

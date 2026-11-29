@@ -1,3 +1,4 @@
+import { useI18n } from "@/lib/i18n-react";
 import { cn } from "@/lib/utils";
 
 export interface SeriesDef {
@@ -25,6 +26,7 @@ export function TrendChart({
 	height?: number;
 	className?: string;
 }) {
+	const { t } = useI18n();
 	const padding = { top: 16, right: 18, bottom: 30, left: 40 };
 	const innerWidth = VIEW_WIDTH - padding.left - padding.right;
 	const innerHeight = height - padding.top - padding.bottom;
@@ -53,7 +55,7 @@ export function TrendChart({
 				viewBox={`0 0 ${VIEW_WIDTH} ${height}`}
 				className="h-auto w-full"
 				role="img"
-				aria-label="Trend chart"
+				aria-label={t({ fa: "نمودار روند", en: "Trend chart" })}
 			>
 				{gridLines.map((ratio) => {
 					const y = padding.top + innerHeight * ratio;
@@ -157,6 +159,7 @@ export function BarBreakdown({
 }: {
 	data: Array<{ label: string; value: number; color: string }>;
 }) {
+	const { t } = useI18n();
 	const max = Math.max(1, ...data.map((entry) => entry.value));
 	return (
 		<div className="space-y-3">
@@ -178,7 +181,12 @@ export function BarBreakdown({
 				</div>
 			))}
 			{data.length === 0 ? (
-				<p className="text-xs text-zinc-400">No activity recorded yet.</p>
+				<p className="text-xs text-zinc-400">
+					{t({
+						fa: "هنوز فعالیتی ثبت نشده است.",
+						en: "No activity recorded yet.",
+					})}
+				</p>
 			) : null}
 		</div>
 	);

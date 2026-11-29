@@ -384,35 +384,156 @@ MANUAL_VERIFICATION_MARKERS = (
 CODE_INPUT_XPATHS = (
     "//input[@autocomplete='one-time-code']",
     "//input[@name='security_code']",
+    "//input[@name='securityCode']",
     "//input[@name='verificationCode']",
-    "//input[contains(translate(@aria-label,'CODE','code'),'code')]",
-    "//input[contains(@placeholder,'code') or contains(@placeholder,'Code')]",
+    "//input[contains(@aria-label, 'code') or contains(@aria-label, 'Code')]",
+    "//input[contains(@placeholder, 'code') or contains(@placeholder, 'Code')]",
+    "//input[@inputmode='numeric']",
     "//input[@type='tel']",
 )
 
+# Buttons Instagram uses to accept the code. The code-entry page labels its
+# button "Continue" and renders it as a `div[role=button]`, so both element
+# kinds and several labels are covered.
 CODE_SUBMIT_XPATHS = (
-    "//button[contains(translate(.,'CONFIRM','confirm'),'confirm')]",
-    "//button[contains(translate(.,'NEXT','next'),'next')]",
-    "//div[@role='button'][contains(translate(.,'CONFIRM','confirm'),'confirm')]",
-    "//div[@role='button'][contains(translate(.,'NEXT','next'),'next')]",
+    "//button[@type='submit']",
+    "//input[@type='submit']",
+    "//button[contains(translate(normalize-space(.), 'CONFIRMNEXTSUBMIT', 'confirmnextsubmit'), 'confirm')]",
+    "//button[contains(translate(normalize-space(.), 'CONFIRMNEXTSUBMIT', 'confirmnextsubmit'), 'next')]",
+    "//button[contains(translate(normalize-space(.), 'CONTINUESUBMIT', 'continuesubmit'), 'continue')]",
+    "//*[@role='button'][contains(translate(normalize-space(.), 'CONFIRMNEXTSUBMIT', 'confirmnextsubmit'), 'confirm')]",
+    "//*[@role='button'][contains(translate(normalize-space(.), 'CONFIRMNEXTSUBMIT', 'confirmnextsubmit'), 'next')]",
+    "//*[@role='button'][contains(translate(normalize-space(.), 'CONTINUESUBMIT', 'continuesubmit'), 'continue')]",
+    "//*[@role='button'][contains(translate(normalize-space(.), 'CONTINUESUBMIT', 'continuesubmit'), 'submit')]",
 )
+
+# Attribute keywords that mark an input as the verification-code box.
+CODE_ATTR_HINTS = ("code", "verification", "security", "otp", "pin", "token")
+
+
+def _input_attributes(element):
+    attrs = {}
+    for name in (
+        "type",
+        "name",
+        "id",
+        "autocomplete",
+        "inputmode",
+        "maxlength",
+        "aria-label",
+        "placeholder",
+    ):
+        try:
+            value = element.get_attribute(name)
+        except WebDriverException:
+            value = None
+        attrs[name] = (value or "").lower()
+    return attrs
+
+
+def _visible_text_inputs(browser):
+    """Return every visible, enabled, text-like <input> with its attributes."""
+    try:
+        elements = browser.find_elements(By.TAG_NAME, "input")
+    except WebDriverException:
+        return []
+
+    found = []
+    for element in elements:
+        try:
+            if not (element.is_displayed() and element.is_enabled()):
+                continue
+        except WebDriverException:
+            continue
+
+        attrs = _input_attributes(element)
+        if attrs["type"] in (
+            "hidden",
+            "submit",
+            "button",
+            "checkbox",
+            "radio",
+            "password",
+            "file",
+            "image",
+        ):
+            continue
+        if attrs["name"] in ("username", "password") or attrs["autocomplete"] in (
+            "username",
+            "current-password",
+            "new-password",
+        ):
+            continue
+
+        found.append((element, attrs))
+    return found
+
+
+def _score_input(attrs):
+    """Heuristic score for how likely an input is the code box."""
+    score = 0
+    blob = " ".join(attrs.values())
+    if attrs["autocomplete"] == "one-time-code":
+        score += 6
+    if attrs["inputmode"] == "numeric":
+        score += 4
+    if attrs["type"] in ("tel", "number"):
+        score += 3
+    if any(hint in blob for hint in CODE_ATTR_HINTS):
+        score += 5
+    if attrs["type"] == "text":
+        score += 1
+    return score
+
+
+def code_input_candidates(browser, include_generic=True):
+    """Return inputs that could be the verification-code box, best first.
+
+    With ``include_generic=False`` only inputs that clearly look like a code
+    box are returned. That stricter mode is used to *decide* whether Instagram
+    is asking for a code, so a plain text field (e.g. the username/email box)
+    is not mistaken for one.
+    """
+    candidates = []
+
+    # Prefer the known Instagram layouts first.
+    for xpath in CODE_INPUT_XPATHS:
+        try:
+            for element in browser.find_elements(By.XPATH, xpath):
+                try:
+                    if element.is_displayed() and element.is_enabled():
+                        candidates.append(element)
+                except WebDriverException:
+                    continue
+        except WebDriverException:
+            continue
+
+    if candidates:
+        return candidates
+
+    # Fall back to any text-like input that looks like a code box, so an A/B
+    # layout Instagram has not used before still works.
+    scored = [
+        (element, _score_input(attrs))
+        for element, attrs in _visible_text_inputs(browser)
+    ]
+    minimum = 1 if include_generic else 3
+    scored = [pair for pair in scored if pair[1] >= minimum]
+    scored.sort(key=lambda pair: pair[1], reverse=True)
+    return [element for element, _ in scored]
 
 
 def find_code_input(browser):
     """Return the visible verification-code input, or None."""
-    for xpath in CODE_INPUT_XPATHS:
-        try:
-            for element in browser.find_elements(By.XPATH, xpath):
-                if element.is_displayed() and element.is_enabled():
-                    return element
-        except WebDriverException:
-            continue
-    return None
+    candidates = code_input_candidates(browser)
+    return candidates[0] if candidates else None
 
 
 def _needs_manual_verification(browser):
     """Return True when Instagram waits for a code the user has to enter."""
     try:
+        if "codeentry" in browser.current_url.lower():
+            return True
         page_text = browser.find_element(By.TAG_NAME, "body").text.lower()
     except WebDriverException:
         return False
@@ -420,8 +541,28 @@ def _needs_manual_verification(browser):
     if any(marker in page_text for marker in MANUAL_VERIFICATION_MARKERS):
         return True
 
-    # A visible one-time-code box also counts: Instagram A/B tests the wording.
-    return find_code_input(browser) is not None
+    # A dedicated code box (one-time-code, numeric, maxlength=1, ...) also
+    # counts. A generic text field is deliberately ignored here so the login
+    # form itself is not mistaken for a code prompt.
+    return bool(code_input_candidates(browser, include_generic=False))
+
+
+# Shown while Instagram checks a code. Asking for a new code during this window
+# would throw away the one already being validated.
+CODE_VALIDATING_MARKERS = (
+    "code is being validated",
+    "being validated",
+    "validating",
+)
+
+
+def _is_validating_code(browser):
+    """Return True while Instagram is validating a submitted code."""
+    try:
+        page_text = browser.find_element(By.TAG_NAME, "body").text.lower()
+    except WebDriverException:
+        return False
+    return any(marker in page_text for marker in CODE_VALIDATING_MARKERS)
 
 
 # Screens Instagram shows that a headless browser cannot complete by itself.
@@ -462,8 +603,8 @@ def _needs_security_check(browser):
     return None
 
 
-def _dump_login_debug(browser, logger, directory):
-    """Save a screenshot and the visible text while a login is stuck.
+def _dump_login_debug(browser, logger, directory, label="login"):
+    """Save a screenshot, the visible text and the inputs while stuck.
 
     Enabled with ``INSTAPY_DEBUG_LOGIN=<dir>``; it is the easiest way to see
     what Instagram is showing when a headless login stalls on a new prompt.
@@ -471,52 +612,110 @@ def _dump_login_debug(browser, logger, directory):
     try:
         os.makedirs(directory, exist_ok=True)
         stamp = time.strftime("%Y%m%d-%H%M%S")
-        image = os.path.join(directory, "login-{}.png".format(stamp))
-        text = os.path.join(directory, "login-{}.txt".format(stamp))
-        browser.save_screenshot(image)
+        base = os.path.join(directory, "{}-{}".format(label, stamp))
+        browser.save_screenshot(base + ".png")
         try:
             body = browser.find_element(By.TAG_NAME, "body").text
         except WebDriverException:
             body = ""
-        with open(text, "w", encoding="utf-8") as handle:
-            handle.write("URL: {}\n\n{}".format(browser.current_url, body))
-        logger.info(
-            "- Login debug saved: %s (url: %s)", image, browser.current_url
-        )
+        inputs = [attrs for _, attrs in _visible_text_inputs(browser)]
+        with open(base + ".txt", "w", encoding="utf-8") as handle:
+            handle.write(
+                "URL: {}\n\nINPUTS: {}\n\n{}".format(
+                    browser.current_url, inputs, body
+                )
+            )
+        try:
+            with open(base + ".html", "w", encoding="utf-8") as handle:
+                handle.write(browser.page_source)
+        except WebDriverException:
+            pass
+        logger.info("- Login debug saved: %s (url: %s)", base, browser.current_url)
     except Exception as exc:  # noqa: BLE001 - debugging must never break login
         logger.warning("- Could not save login debug info: %s", exc)
 
 
-def submit_security_code(browser, code, logger):
-    """Type ``code`` into the verification form and submit it."""
-    field = find_code_input(browser)
-    if field is None:
-        logger.warning("- Could not find the verification code input")
-        return False
+def _click_first_visible(browser, xpaths):
+    """Click the first visible, enabled element matching any of ``xpaths``."""
+    for xpath in xpaths:
+        try:
+            for element in browser.find_elements(By.XPATH, xpath):
+                if element.is_displayed() and element.is_enabled():
+                    browser.execute_script("arguments[0].click()", element)
+                    return True
+        except WebDriverException:
+            continue
+    return False
+
+
+def _type_into(browser, element, value, logger):
+    """Type ``value`` into ``element`` and make sure it stuck."""
+    try:
+        element.clear()
+    except WebDriverException:
+        pass
 
     try:
-        field.clear()
-        (
-            ActionChains(browser)
-            .move_to_element(field)
-            .click()
-            .send_keys(str(code))
-            .perform()
-        )
+        ActionChains(browser).move_to_element(element).click().perform()
+        element.send_keys(value)
     except WebDriverException as exc:
         logger.warning("- Could not type the verification code: %s", exc)
+
+    try:
+        if (element.get_attribute("value") or "").strip():
+            return True
+    except WebDriverException:
+        return True
+
+    # React occasionally swallows native keystrokes; set the value and fire the
+    # events it listens for.
+    try:
+        browser.execute_script(
+            "arguments[0].focus();"
+            "arguments[0].value = arguments[1];"
+            "arguments[0].dispatchEvent(new Event('input', {bubbles: true}));"
+            "arguments[0].dispatchEvent(new Event('change', {bubbles: true}));",
+            element,
+            value,
+        )
+        return True
+    except WebDriverException as exc:
+        logger.warning("- Could not set the verification code: %s", exc)
+        return False
+
+
+def submit_security_code(browser, code, logger, debug_dir=None):
+    """Type ``code`` into the verification form and submit it."""
+    candidates = code_input_candidates(browser)
+    if not candidates:
+        logger.warning("- Could not find the verification code input")
+        if debug_dir:
+            _dump_login_debug(browser, logger, debug_dir, label="code-missing")
+        return False
+
+    code = str(code).strip()
+
+    # Some layouts render one box per digit; fill each one.
+    boxes = []
+    for element in candidates:
+        try:
+            if element.get_attribute("maxlength") == "1":
+                boxes.append(element)
+        except WebDriverException:
+            continue
+
+    if len(boxes) > 1 and len(boxes) >= len(code):
+        for element, char in zip(boxes, code):
+            _type_into(browser, element, char, logger)
+    elif not _type_into(browser, candidates[0], code, logger):
+        if debug_dir:
+            _dump_login_debug(browser, logger, debug_dir, label="code-typing")
         return False
 
     sleep(1)
 
-    for xpath in CODE_SUBMIT_XPATHS:
-        try:
-            for button in browser.find_elements(By.XPATH, xpath):
-                if button.is_displayed() and button.is_enabled():
-                    browser.execute_script("arguments[0].click()", button)
-                    return True
-        except WebDriverException:
-            continue
+    if _click_first_visible(browser, CODE_SUBMIT_XPATHS):
+        return True
 
     try:
         ActionChains(browser).send_keys(Keys.ENTER).perform()
@@ -628,6 +827,7 @@ def wait_for_login_outcome(browser, logger, timeout=300):
     deadline = time.monotonic() + timeout
     notice_shown = False
     next_code_at = 0.0
+    pending_code = None
     debug_dir = os.getenv("INSTAPY_DEBUG_LOGIN")
     next_debug_at = time.monotonic() + 20
 
@@ -647,6 +847,12 @@ def wait_for_login_outcome(browser, logger, timeout=300):
             return True
 
         if _needs_manual_verification(browser):
+            if _is_validating_code(browser):
+                # Instagram is still checking the last code. Wait for the
+                # result instead of asking the dashboard for another one.
+                sleep(1)
+                continue
+
             if not notice_shown:
                 notice_shown = True
                 if _security_code_provider is not None:
@@ -661,28 +867,38 @@ def wait_for_login_outcome(browser, logger, timeout=300):
                             timeout
                         )
                     )
+                # Capture the page once so an unrecognised code layout can be
+                # diagnosed from the logs.
+                if debug_dir:
+                    _dump_login_debug(
+                        browser, logger, debug_dir, label="code-prompt"
+                    )
 
             if _security_code_provider is not None and time.monotonic() >= next_code_at:
-                try:
-                    code = _security_code_provider()
-                except Exception as exc:  # noqa: BLE001 - report and fail the run
-                    logger.warning(
-                        "- Verification code was not provided: {}".format(exc)
-                    )
-                    return False
+                if pending_code is None:
+                    try:
+                        pending_code = _security_code_provider()
+                    except Exception as exc:  # noqa: BLE001 - report and fail
+                        logger.warning(
+                            "- Verification code was not provided: {}".format(exc)
+                        )
+                        return False
 
-                if not code:
-                    logger.warning("- No verification code was provided")
-                    return False
+                    if not pending_code:
+                        logger.warning("- No verification code was provided")
+                        return False
 
-                if submit_security_code(browser, code, logger):
+                if submit_security_code(browser, pending_code, logger, debug_dir):
                     logger.info("- Verification code submitted")
+                    pending_code = None
                     # The user needed time to fetch the code, so give Instagram
                     # a fresh window to answer before calling it a failure.
                     deadline = time.monotonic() + timeout
                     next_code_at = time.monotonic() + 10
                 else:
-                    next_code_at = time.monotonic() + 5
+                    # Keep the code and retry shortly; the form may still be
+                    # rendering instead of the code being wrong.
+                    next_code_at = time.monotonic() + 3
 
         if debug_dir and time.monotonic() >= next_debug_at:
             next_debug_at = time.monotonic() + 20

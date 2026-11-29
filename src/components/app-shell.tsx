@@ -2,6 +2,7 @@ import { Link, useRouter, useRouterState } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
 import { signOutFn } from "@/lib/auth.functions";
 import type { SessionUser } from "@/lib/auth.server";
+import { LanguageToggle, useI18n } from "@/lib/i18n-react";
 import { cn, initials } from "@/lib/utils";
 
 const ICON_PATHS: Record<string, string> = {
@@ -46,33 +47,38 @@ function Icon({ name, className }: { name: string; className?: string }) {
 
 interface NavItem {
 	to: string;
-	label: string;
+	labelKey: string;
 	icon: string;
 	adminOnly?: boolean;
 }
 
 const PRIMARY_NAV: NavItem[] = [
-	{ to: "/dashboard", label: "Dashboard", icon: "dashboard" },
-	{ to: "/accounts", label: "Accounts", icon: "accounts" },
-	{ to: "/settings", label: "Growth settings", icon: "settings" },
-	{ to: "/targets", label: "Targets", icon: "targets" },
-	{ to: "/analytics", label: "Analytics", icon: "analytics" },
-	{ to: "/logs", label: "Activity logs", icon: "logs" },
+	{ to: "/dashboard", labelKey: "nav.dashboard", icon: "dashboard" },
+	{ to: "/accounts", labelKey: "nav.accounts", icon: "accounts" },
+	{ to: "/settings", labelKey: "nav.settings", icon: "settings" },
+	{ to: "/targets", labelKey: "nav.targets", icon: "targets" },
+	{ to: "/analytics", labelKey: "nav.analytics", icon: "analytics" },
+	{ to: "/logs", labelKey: "nav.logs", icon: "logs" },
 ];
 
 const ADMIN_NAV: NavItem[] = [
-	{ to: "/admin", label: "Overview", icon: "admin", adminOnly: true },
-	{ to: "/admin/users", label: "Users", icon: "accounts", adminOnly: true },
+	{ to: "/admin", labelKey: "nav.overview", icon: "admin", adminOnly: true },
+	{
+		to: "/admin/users",
+		labelKey: "nav.users",
+		icon: "accounts",
+		adminOnly: true,
+	},
 	{
 		to: "/admin/accounts",
-		label: "Accounts",
+		labelKey: "nav.accounts",
 		icon: "settings",
 		adminOnly: true,
 	},
-	{ to: "/admin/jobs", label: "Jobs", icon: "jobs", adminOnly: true },
+	{ to: "/admin/jobs", labelKey: "nav.jobs", icon: "jobs", adminOnly: true },
 	{
 		to: "/admin/services",
-		label: "Services",
+		labelKey: "nav.services",
 		icon: "services",
 		adminOnly: true,
 	},
@@ -87,6 +93,7 @@ function NavLink({
 	active: boolean;
 	onNavigate?: () => void;
 }) {
+	const { t } = useI18n();
 	return (
 		<Link
 			to={item.to}
@@ -99,7 +106,7 @@ function NavLink({
 			)}
 		>
 			<Icon name={item.icon} />
-			{item.label}
+			{t(item.labelKey)}
 		</Link>
 	);
 }
@@ -115,6 +122,7 @@ export function AppShell({
 		select: (state) => state.location.pathname,
 	});
 	const router = useRouter();
+	const { t } = useI18n();
 	const [mobileOpen, setMobileOpen] = useState(false);
 
 	const isActive = (to: string) =>
@@ -152,7 +160,7 @@ export function AppShell({
 				{session.role === "admin" ? (
 					<>
 						<p className="mt-5 px-3 pb-1 text-xs font-semibold tracking-wide text-zinc-400 uppercase">
-							Administration
+							{t("nav.administration")}
 						</p>
 						{ADMIN_NAV.map((item) => (
 							<NavLink
@@ -176,25 +184,30 @@ export function AppShell({
 							{session.displayName ?? session.email}
 						</p>
 						<p className="truncate text-xs text-zinc-500">
-							{session.role === "admin" ? "Administrator" : "Member"}
+							{session.role === "admin"
+								? t("common.administrator")
+								: t("common.member")}
 						</p>
 					</div>
 				</div>
-				<button
-					type="button"
-					onClick={handleLogout}
-					className="mt-1 flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900"
-				>
-					<Icon name="logout" />
-					Log out
-				</button>
+				<div className="mt-2 flex items-center gap-2">
+					<button
+						type="button"
+						onClick={handleLogout}
+						className="flex flex-1 items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900"
+					>
+						<Icon name="logout" />
+						{t("nav.logout")}
+					</button>
+					<LanguageToggle />
+				</div>
 			</div>
 		</div>
 	);
 
 	return (
 		<div className="flex min-h-screen">
-			<aside className="hidden w-64 shrink-0 border-r border-zinc-200 bg-white lg:block">
+			<aside className="hidden w-64 shrink-0 border-e border-zinc-200 bg-white lg:block">
 				<div className="sticky top-0 h-screen">{sidebar}</div>
 			</aside>
 
@@ -202,11 +215,11 @@ export function AppShell({
 				<div className="fixed inset-0 z-40 lg:hidden">
 					<button
 						type="button"
-						aria-label="Close navigation"
+						aria-label={t("nav.closeNavigation")}
 						className="absolute inset-0 bg-zinc-900/40"
 						onClick={() => setMobileOpen(false)}
 					/>
-					<div className="absolute inset-y-0 left-0 w-64 bg-white shadow-xl">
+					<div className="absolute inset-y-0 start-0 w-64 bg-white shadow-xl">
 						{sidebar}
 					</div>
 				</div>
@@ -218,7 +231,7 @@ export function AppShell({
 						type="button"
 						onClick={() => setMobileOpen(true)}
 						className="rounded-lg p-2 text-zinc-600 hover:bg-zinc-100"
-						aria-label="Open navigation"
+						aria-label={t("nav.openNavigation")}
 					>
 						<svg
 							viewBox="0 0 24 24"
@@ -235,6 +248,9 @@ export function AppShell({
 						</svg>
 					</button>
 					<span className="text-base font-semibold">Growly</span>
+					<div className="ms-auto">
+						<LanguageToggle />
+					</div>
 				</header>
 
 				<main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 lg:py-8">
