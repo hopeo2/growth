@@ -1597,7 +1597,7 @@ class InstaPy:
             random.shuffle(locations)
 
         for index, location in enumerate(locations):
-            if self.quotient_breach:
+            if self.quotient_breach or self.aborting:
                 break
 
             self.logger.info("Location [{}/{}]".format(index + 1, len(locations)))
@@ -1617,6 +1617,9 @@ class InstaPy:
                 continue
 
             for i, link in enumerate(links):
+                if self.aborting:
+                    break
+
                 if self.jumps["consequent"]["likes"] >= self.jumps["limit"]["likes"]:
                     self.logger.warning(
                         "--> Like quotient reached its peak!\t~leaving "
@@ -1651,8 +1654,12 @@ class InstaPy:
                         )
 
                     if not inappropriate and self.liking_approved:
-                        # validate user
-                        validation, details = self.validate_user_call(user_name)
+                        # The follower/following difference filter is a
+                        # follow-only filter, so a lopsided ratio must not
+                        # stop the like or the comment on this post.
+                        validation, details = self.validate_user_call(
+                            user_name, check_follow_difference=False
+                        )
 
                         if validation is not True:
                             self.logger.info("--> Not a valid user: {}".format(details))
@@ -1743,6 +1750,7 @@ class InstaPy:
                                 and not follow_restriction(
                                     "read", user_name, self.follow_times, self.logger
                                 )
+                                and self.follow_difference_ok(user_name)
                             ):
 
                                 follow_state, msg = follow_user(
@@ -2048,7 +2056,7 @@ class InstaPy:
                 )
 
         for index, tag in enumerate(tags):
-            if self.quotient_breach:
+            if self.quotient_breach or self.aborting:
                 break
 
             self.logger.info("Tag [{}/{}]".format(index + 1, len(tags)))
@@ -2071,6 +2079,12 @@ class InstaPy:
             handled_before = liked_img + already_liked
 
             for i, link in enumerate(links):
+                # Cancellation is checked between posts as well: a single tag
+                # can contain dozens of links, and waiting for the whole tag
+                # made "Stop run" look broken.
+                if self.aborting:
+                    break
+
                 handled = liked_img + already_liked - handled_before
                 if max_posts_per_tag and handled >= max_posts_per_tag:
                     self.logger.info(
@@ -2356,6 +2370,9 @@ class InstaPy:
         self.quotient_breach = False
 
         for index, username in enumerate(usernames):
+            if self.aborting:
+                break
+
             if self.quotient_breach:
                 break
 
@@ -2613,6 +2630,9 @@ class InstaPy:
         self.quotient_breach = False
 
         for index, username in enumerate(usernames):
+            if self.aborting:
+                break
+
             if self.quotient_breach:
                 # keep `quotient_breach` active to break the internal
                 # iterators of the caller
@@ -2623,7 +2643,13 @@ class InstaPy:
             self.logger.info("--> {}".format(username.encode("utf-8")))
 
             if not users_validated:
-                validation, details = self.validate_user_call(username)
+                # The follower/following difference filter is a *follow*
+                # filter only: it must not stop likes, comments or stories on
+                # an otherwise valid target (see `follow_difference_ok` in the
+                # follow decision below).
+                validation, details = self.validate_user_call(
+                    username, check_follow_difference=False
+                )
                 if not validation:
                     self.logger.info("--> not a valid user: {}".format(details))
                     not_valid_users += 1
@@ -2643,6 +2669,7 @@ class InstaPy:
                     and self.do_follow
                     and not_dont_include
                     and not follow_restricted
+                    and self.follow_difference_ok(username)
                 )
                 commenting = (
                     random.randint(0, 100) <= self.comment_percentage
@@ -2942,6 +2969,9 @@ class InstaPy:
         self.quotient_breach = False
 
         for index, username in enumerate(usernames):
+            if self.aborting:
+                break
+
             if self.quotient_breach:
                 # keep `quotient_breach` active to break the internal
                 # iterators of the caller
@@ -4225,6 +4255,7 @@ class InstaPy:
                 delay_followbackers,
                 self.logger,
                 self.logfolder,
+                should_stop=lambda: self.aborting,
             )
             self.logger.info("--> Total people unfollowed : {}\n".format(unfollowed))
             self.unfollowed += unfollowed
@@ -4942,6 +4973,9 @@ class InstaPy:
                     self.jumps["consequent"]["follows"] = 0
                     break
 
+                if self.aborting:
+                    break
+
                 self.logger.info("Follow# [{}/{}]".format(i + 1, len(links)))
                 self.logger.info(link)
 
@@ -5041,7 +5075,7 @@ class InstaPy:
         self.quotient_breach = False
 
         for index, tag in enumerate(tags):
-            if self.quotient_breach:
+            if self.quotient_breach or self.aborting:
                 break
 
             self.logger.info("Tag [{}/{}]".format(index + 1, len(tags)))
@@ -5073,6 +5107,9 @@ class InstaPy:
                     self.quotient_breach = True
                     # reset jump counter after a breach report
                     self.jumps["consequent"]["follows"] = 0
+                    break
+
+                if self.aborting:
                     break
 
                 self.logger.info("Follow# [{}/{}]".format(i + 1, len(links)))
@@ -6286,7 +6323,7 @@ class InstaPy:
             # iterate over available tags
             for index, tag in enumerate(tags):
                 # Quota Supervisor peak check
-                if self.quotient_breach:
+                if self.quotient_breach or self.aborting:
                     break
 
                 # inform user whats happening

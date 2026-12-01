@@ -105,7 +105,13 @@ def _find_elements_fast(browser, by, value):
 
 def get_comment_input(browser):
     """Return the visible comment input, trying the known IG layouts."""
-    for xpath_name in ("comment_input", "placeholder", "contenteditable"):
+    for xpath_name in (
+        "comment_input",
+        "placeholder",
+        "contenteditable",
+        "form_textarea",
+        "form_editable",
+    ):
         candidates = _find_elements_fast(
             browser, By.XPATH, read_xpath(get_comment_input.__name__, xpath_name)
         )

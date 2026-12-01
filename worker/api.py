@@ -84,6 +84,12 @@ class WorkerApi:
     def progress(self, job_id: str, percent: int) -> None:
         self._post("progress", {"jobId": job_id, "progress": int(percent)})
 
+    def job_status(self, job_id: str) -> str | None:
+        """Current server-side job status, so a run can stop when canceled."""
+        result = self._post("status", {"jobId": job_id})
+        status = result.get("status")
+        return str(status) if status else None
+
     def request_code(self, job_id: str) -> None:
         """Tell the app the job is waiting for a verification code."""
         self._post("request-code", {"jobId": job_id})
@@ -100,14 +106,19 @@ class WorkerApi:
         job_id: str,
         timeout: float,
         heartbeat=None,
+        poll_seconds: float = 1.0,
+        should_stop=None,
     ) -> str | None:
         """Poll until the user submits a code, or ``timeout`` elapses.
 
         ``heartbeat`` is called on every poll so the worker keeps showing as
         online while a human fetches the code (which can take minutes).
+        ``should_stop`` lets a canceled job stop waiting immediately.
         """
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
+            if should_stop is not None and should_stop():
+                return None
             if heartbeat is not None:
                 try:
                     heartbeat()
@@ -117,7 +128,7 @@ class WorkerApi:
             code = result.get("code")
             if code:
                 return str(code)
-            time.sleep(3)
+            time.sleep(max(0.25, poll_seconds))
         return None
 
     def send_events(

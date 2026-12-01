@@ -1,3 +1,8 @@
+import Box from "@mui/material/Box";
+import Stack from "@mui/material/Stack";
+import ToggleButton from "@mui/material/ToggleButton";
+import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
+import Typography from "@mui/material/Typography";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 
 import { AccountPicker } from "@/components/account-picker";
@@ -7,13 +12,17 @@ import {
 	Card,
 	CardBody,
 	CardHeader,
+	DataTable,
 	EmptyState,
 	PageHeader,
+	PageStack,
 	StatCard,
+	StatGrid,
 } from "@/components/ui";
 import { getAnalyticsFn } from "@/functions/analytics.functions";
 import { actionText } from "@/lib/i18n";
 import { useI18n } from "@/lib/i18n-react";
+import { useTimeZone } from "@/lib/timezone-react";
 import { formatDay, formatNumber } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/analytics")({
@@ -21,7 +30,7 @@ export const Route = createFileRoute("/_authenticated/analytics")({
 		search: Record<string, unknown>,
 	): { account?: string; days?: number } => ({
 		account: typeof search.account === "string" ? search.account : undefined,
-		days: typeof search.days === "number" ? search.days : 30,
+		days: typeof search.days === "number" ? search.days : undefined,
 	}),
 	loaderDeps: ({ search }) => ({ account: search.account, days: search.days }),
 	loader: ({ deps }) =>
@@ -46,6 +55,7 @@ function AnalyticsPage() {
 	const data = Route.useLoaderData();
 	const navigate = useNavigate();
 	const { t, lang } = useI18n();
+	const { timeZone } = useTimeZone();
 
 	const series: SeriesDef[] = [
 		{ key: "likes", label: t({ fa: "پسندها", en: "Likes" }), color: "#ec4899" },
@@ -67,7 +77,7 @@ function AnalyticsPage() {
 	];
 
 	const points = data.series.map((day) => ({
-		label: formatDay(day.day, lang),
+		label: formatDay(day.day, lang, timeZone),
 		likes: day.likes,
 		follows: day.follows,
 		unfollows: day.unfollows,
@@ -81,7 +91,7 @@ function AnalyticsPage() {
 	}));
 
 	return (
-		<div className="space-y-6">
+		<PageStack>
 			<PageHeader
 				title={t("nav.analytics")}
 				description={t({
@@ -89,28 +99,38 @@ function AnalyticsPage() {
 					en: "Growth trends and action breakdown across accounts.",
 				})}
 				action={
-					<div className="flex flex-wrap items-center gap-3">
-						<div className="flex overflow-hidden rounded-lg border border-zinc-300">
+					<Stack
+						direction="row"
+						spacing={1.5}
+						sx={{ alignItems: "center", flexWrap: "wrap" }}
+					>
+						<ToggleButtonGroup
+							size="small"
+							exclusive
+							value={data.series.length}
+							onChange={(_, value: number | null) => {
+								if (!value) return;
+								navigate({
+									to: "/analytics",
+									search: { account: data.accountId ?? undefined, days: value },
+								});
+							}}
+							sx={{
+								bgcolor: "background.paper",
+								"& .MuiToggleButton-root": {
+									px: 1.5,
+									py: 0.5,
+									fontSize: 12,
+									fontWeight: 600,
+								},
+							}}
+						>
 							{RANGE_OPTIONS.map((days) => (
-								<button
-									key={days}
-									type="button"
-									onClick={() =>
-										navigate({
-											to: "/analytics",
-											search: { account: data.accountId ?? undefined, days },
-										})
-									}
-									className={
-										data.series.length === days
-											? "bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white"
-											: "px-3 py-1.5 text-xs font-medium text-zinc-600 hover:bg-zinc-50"
-									}
-								>
+								<ToggleButton key={days} value={days}>
 									{t({ fa: "{count} روز", en: "{count}d" }, { count: days })}
-								</button>
+								</ToggleButton>
 							))}
-						</div>
+						</ToggleButtonGroup>
 						<AccountPicker
 							accounts={data.accounts}
 							value={data.accountId ?? undefined}
@@ -121,11 +141,11 @@ function AnalyticsPage() {
 								})
 							}
 						/>
-					</div>
+					</Stack>
 				}
 			/>
 
-			<div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+			<StatGrid>
 				<StatCard
 					label={t({ fa: "تعاملات", en: "Interactions" })}
 					value={formatNumber(data.totals.interactions)}
@@ -149,7 +169,7 @@ function AnalyticsPage() {
 					icon="⚠️"
 					tone="red"
 				/>
-			</div>
+			</StatGrid>
 
 			<Card>
 				<CardHeader
@@ -179,68 +199,65 @@ function AnalyticsPage() {
 				</CardBody>
 			</Card>
 
-			<div className="grid gap-6 lg:grid-cols-3">
-				<Card className="lg:col-span-2">
+			<Box
+				sx={{
+					display: "grid",
+					gap: 3,
+					gridTemplateColumns: { xs: "1fr", lg: "repeat(3, minmax(0, 1fr))" },
+				}}
+			>
+				<Card sx={{ gridColumn: { lg: "span 2" } }}>
 					<CardHeader
 						title={t({ fa: "تفکیک روزانه", en: "Daily breakdown" })}
 					/>
-					{data.series.length === 0 ? (
-						<EmptyState
-							title={t({ fa: "چیزی برای نمایش نیست", en: "Nothing to show" })}
-						/>
-					) : (
-						<div className="overflow-x-auto">
-							<table className="w-full text-sm">
-								<thead>
-									<tr className="border-b border-zinc-100 text-start text-xs uppercase text-zinc-400">
-										<th className="px-5 py-3 font-medium">
-											{t({ fa: "روز", en: "Day" })}
-										</th>
-										<th className="px-5 py-3 font-medium">
-											{t({ fa: "پسندها", en: "Likes" })}
-										</th>
-										<th className="px-5 py-3 font-medium">
-											{t({ fa: "دنبال‌کردن‌ها", en: "Follows" })}
-										</th>
-										<th className="px-5 py-3 font-medium">
-											{t({ fa: "لغو دنبال‌کردن", en: "Unfollows" })}
-										</th>
-										<th className="px-5 py-3 font-medium">
-											{t({ fa: "نظرها", en: "Comments" })}
-										</th>
-										<th className="px-5 py-3 font-medium">
-											{t({ fa: "خطاها", en: "Errors" })}
-										</th>
-									</tr>
-								</thead>
-								<tbody className="divide-y divide-zinc-100">
-									{[...data.series].reverse().map((day) => (
-										<tr key={day.day}>
-											<td className="px-5 py-2.5 font-medium text-zinc-700">
-												{day.day}
-											</td>
-											<td className="px-5 py-2.5 text-zinc-600">{day.likes}</td>
-											<td className="px-5 py-2.5 text-zinc-600">
-												{day.follows}
-											</td>
-											<td className="px-5 py-2.5 text-zinc-600">
-												{day.unfollows}
-											</td>
-											<td className="px-5 py-2.5 text-zinc-600">
-												{day.comments}
-											</td>
-											<td className="px-5 py-2.5 text-zinc-600">
-												{day.errors}
-											</td>
-										</tr>
-									))}
-								</tbody>
-							</table>
-						</div>
-					)}
+					<DataTable
+						rows={[...data.series].reverse()}
+						getRowKey={(day) => day.day}
+						empty={
+							<EmptyState
+								title={t({ fa: "چیزی برای نمایش نیست", en: "Nothing to show" })}
+							/>
+						}
+						columns={[
+							{
+								key: "day",
+								header: t({ fa: "روز", en: "Day" }),
+								render: (day) => (
+									<Typography variant="body2" sx={{ fontWeight: 600 }}>
+										{day.day}
+									</Typography>
+								),
+							},
+							{
+								key: "likes",
+								header: t({ fa: "پسندها", en: "Likes" }),
+								render: (day) => day.likes,
+							},
+							{
+								key: "follows",
+								header: t({ fa: "دنبال‌کردن‌ها", en: "Follows" }),
+								render: (day) => day.follows,
+							},
+							{
+								key: "unfollows",
+								header: t({ fa: "لغو دنبال‌کردن", en: "Unfollows" }),
+								render: (day) => day.unfollows,
+							},
+							{
+								key: "comments",
+								header: t({ fa: "نظرها", en: "Comments" }),
+								render: (day) => day.comments,
+							},
+							{
+								key: "errors",
+								header: t({ fa: "خطاها", en: "Errors" }),
+								render: (day) => day.errors,
+							},
+						]}
+					/>
 				</Card>
 
-				<div className="space-y-6">
+				<Stack spacing={3}>
 					<Card>
 						<CardHeader
 							title={t({ fa: "اقدامات بر اساس نوع", en: "Actions by type" })}
@@ -255,30 +272,32 @@ function AnalyticsPage() {
 							<CardHeader
 								title={t({ fa: "اهداف فعال", en: "Active targets" })}
 							/>
-							<CardBody className="flex flex-wrap gap-2">
-								<Badge variant="follow">
-									{t(
-										{ fa: "{count} هشتگ", en: "{count} hashtags" },
-										{ count: data.targetCounts.hashtags },
-									)}
-								</Badge>
-								<Badge variant="comment">
-									{t(
-										{ fa: "{count} کاربر", en: "{count} users" },
-										{ count: data.targetCounts.users },
-									)}
-								</Badge>
-								<Badge variant="story">
-									{t(
-										{ fa: "{count} مکان", en: "{count} locations" },
-										{ count: data.targetCounts.locations },
-									)}
-								</Badge>
+							<CardBody>
+								<Stack direction="row" spacing={1} sx={{ flexWrap: "wrap" }}>
+									<Badge variant="follow">
+										{t(
+											{ fa: "{count} هشتگ", en: "{count} hashtags" },
+											{ count: data.targetCounts.hashtags },
+										)}
+									</Badge>
+									<Badge variant="comment">
+										{t(
+											{ fa: "{count} کاربر", en: "{count} users" },
+											{ count: data.targetCounts.users },
+										)}
+									</Badge>
+									<Badge variant="story">
+										{t(
+											{ fa: "{count} مکان", en: "{count} locations" },
+											{ count: data.targetCounts.locations },
+										)}
+									</Badge>
+								</Stack>
 							</CardBody>
 						</Card>
 					) : null}
-				</div>
-			</div>
-		</div>
+				</Stack>
+			</Box>
+		</PageStack>
 	);
 }

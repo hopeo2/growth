@@ -98,6 +98,13 @@ xpath["get_comment_input"] = {
         "//div[@contenteditable='true' and "
         "(@role='textbox' or @data-lexical-editor='true')]"
     ),
+    # Language-independent fallbacks: on a post page the only textarea /
+    # textbox inside a form is the comment composer.
+    "form_textarea": "//form//textarea",
+    "form_editable": (
+        "//form//*[@contenteditable='true']"
+        " | //form//*[@role='textbox']"
+    ),
 }
 
 xpath["get_comments_on_post"] = {
@@ -251,6 +258,11 @@ xpath["open_comment_section"] = {
         " | //*[@role='button'][.//*[local-name()='svg'][@aria-label='Comment']]"
         " | //*[local-name()='svg'][@aria-label='Comment']/ancestor::button[1]"
         " | //*[@aria-label='Comment']"
+        # Instagram localizes the icon label; cover the common locales so the
+        # panel still opens when the browser is not in English.
+        " | //*[@aria-label='نظر' or @aria-label='تعليق'"
+        " or @aria-label='Comentar' or @aria-label='Commenter'"
+        " or @aria-label='Kommentieren' or @aria-label='Yorum yap']"
     )
 }
 

@@ -5,6 +5,7 @@ import { type AccountSummary, listAccounts } from "./accounts.server";
 import { listJobsForUser } from "./jobs.server";
 import {
 	type ActivityAction,
+	countActivityLogs,
 	type DailyStatRow,
 	listActivityLogs,
 	listDailyStats,
@@ -104,19 +105,36 @@ export interface DashboardData {
 	totals: { today: Totals; last7: Totals; last30: Totals };
 	series: DaySeries[];
 	recentLogs: ActivityLog[];
+	recentLogsTotal: number;
+	recentLogsPage: number;
+	recentLogsPageSize: number;
 	activeJobs: Job[];
 	followerTotal: number;
 	followingTotal: number;
 	postTotal: number;
 }
 
-export async function getDashboard(userId: string): Promise<DashboardData> {
-	const [accounts, daily, recentLogs, jobs] = await Promise.all([
+export async function getDashboard(
+	userId: string,
+	options: { logPage?: number; logPageSize?: number } = {},
+): Promise<DashboardData> {
+	const pageSize = Math.min(Math.max(options.logPageSize ?? 10, 1), 50);
+	const requestedPage = Math.max(Math.floor(options.logPage ?? 1), 1);
+
+	const [accounts, daily, recentLogsTotal, jobs] = await Promise.all([
 		listAccounts(userId),
 		listDailyStats(userId, { days: 30 }),
-		listActivityLogs(userId, { limit: 10 }),
+		countActivityLogs(userId),
 		listJobsForUser(userId, 25),
 	]);
+
+	// Keep the page in range when entries are deleted between polls.
+	const lastPage = Math.max(1, Math.ceil(recentLogsTotal / pageSize));
+	const page = Math.min(requestedPage, lastPage);
+	const recentLogs = await listActivityLogs(userId, {
+		limit: pageSize,
+		offset: (page - 1) * pageSize,
+	});
 
 	const today = new Date().toISOString().slice(0, 10);
 	const todayTotals = emptyTotals();
@@ -137,6 +155,9 @@ export async function getDashboard(userId: string): Promise<DashboardData> {
 		totals: { today: todayTotals, last7, last30 },
 		series: buildSeries(daily, 14),
 		recentLogs,
+		recentLogsTotal,
+		recentLogsPage: page,
+		recentLogsPageSize: pageSize,
 		activeJobs: jobs.filter(
 			(job) => job.status === "queued" || job.status === "running",
 		),

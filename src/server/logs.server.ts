@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray } from "drizzle-orm";
 
 import {
 	type ActivityLog,
@@ -75,6 +75,7 @@ export async function listActivityLogs(
 		accountId?: string;
 		actions?: ActivityAction[];
 		limit?: number;
+		offset?: number;
 	} = {},
 ): Promise<ActivityLog[]> {
 	const db = getDb();
@@ -90,7 +91,28 @@ export async function listActivityLogs(
 		.from(activityLogs)
 		.where(and(...filters))
 		.orderBy(desc(activityLogs.createdAt))
-		.limit(Math.min(options.limit ?? 100, 500));
+		.limit(Math.min(options.limit ?? 100, 500))
+		.offset(Math.max(options.offset ?? 0, 0));
+}
+
+/** Count activity entries matching the same filters as `listActivityLogs`. */
+export async function countActivityLogs(
+	userId: string,
+	options: { accountId?: string; actions?: ActivityAction[] } = {},
+): Promise<number> {
+	const db = getDb();
+	const filters = [eq(activityLogs.userId, userId)];
+	if (options.accountId) {
+		filters.push(eq(activityLogs.accountId, options.accountId));
+	}
+	if (options.actions && options.actions.length > 0) {
+		filters.push(inArray(activityLogs.action, options.actions));
+	}
+	const [row] = await db
+		.select({ total: count() })
+		.from(activityLogs)
+		.where(and(...filters));
+	return Number(row?.total ?? 0);
 }
 
 export interface DailyStatRow {

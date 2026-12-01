@@ -1,3 +1,6 @@
+import Box from "@mui/material/Box";
+import Stack from "@mui/material/Stack";
+import Typography from "@mui/material/Typography";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { type FormEvent, useState } from "react";
@@ -14,7 +17,9 @@ import {
 	Field,
 	Input,
 	PageHeader,
+	PageStack,
 	Select,
+	Textarea,
 } from "@/components/ui";
 import type { Target } from "@/db";
 import { listAccountsFn } from "@/functions/accounts.functions";
@@ -56,7 +61,7 @@ function TargetsPage() {
 
 	if (!accountId) {
 		return (
-			<div className="space-y-6">
+			<PageStack>
 				<PageHeader title={t("nav.targets")} />
 				<Card>
 					<EmptyState
@@ -70,7 +75,7 @@ function TargetsPage() {
 						})}
 					/>
 				</Card>
-			</div>
+			</PageStack>
 		);
 	}
 
@@ -150,7 +155,7 @@ function TargetsManager({
 		accounts.find((account) => account.id === accountId)?.username ?? "";
 
 	return (
-		<div className="space-y-6">
+		<PageStack>
 			<PageHeader
 				title={t("nav.targets")}
 				description={t(
@@ -179,74 +184,89 @@ function TargetsManager({
 						en: "Hashtags drive likes/follows; users power the interact activity.",
 					})}
 				/>
-				<CardBody className="space-y-5">
-					<form onSubmit={handleAdd} className="flex flex-wrap items-end gap-3">
-						<Field label={t({ fa: "نوع", en: "Type" })}>
-							<Select
-								value={kind}
-								onChange={(event) => setKind(event.target.value as TargetKind)}
+				<CardBody>
+					<Stack spacing={2.5}>
+						<form onSubmit={handleAdd}>
+							<Stack
+								direction={{ xs: "column", sm: "row" }}
+								spacing={2}
+								sx={{ alignItems: { sm: "flex-end" } }}
 							>
-								<option value="hashtag">
-									{t({ fa: "هشتگ", en: "Hashtag" })}
-								</option>
-								<option value="username">
-									{t({ fa: "کاربر", en: "User" })}
-								</option>
-								<option value="location">
-									{t({ fa: "مکان", en: "Location" })}
-								</option>
-							</Select>
-						</Field>
-						<Field
-							label={t({ fa: "مقدار", en: "Value" })}
-							className="min-w-56 flex-1"
-						>
-							<Input
-								required
-								dir="ltr"
-								value={value}
-								onChange={(event) => setValue(event.target.value)}
-								placeholder={
-									kind === "hashtag"
-										? "coffeelover"
-										: kind === "username"
-											? "some.creator"
-											: "berlin"
-								}
-							/>
-						</Field>
-						<Button type="submit" loading={pending}>
-							{t({ fa: "افزودن هدف", en: "Add target" })}
-						</Button>
-					</form>
+								<Box sx={{ minWidth: 150 }}>
+									<Field label={t({ fa: "نوع", en: "Type" })}>
+										<Select
+											value={kind}
+											onChange={(event) =>
+												setKind(event.target.value as TargetKind)
+											}
+										>
+											<option value="hashtag">
+												{t({ fa: "هشتگ", en: "Hashtag" })}
+											</option>
+											<option value="username">
+												{t({ fa: "کاربر", en: "User" })}
+											</option>
+											<option value="location">
+												{t({ fa: "مکان", en: "Location" })}
+											</option>
+										</Select>
+									</Field>
+								</Box>
+								<Box sx={{ flex: 1, minWidth: 220 }}>
+									<Field label={t({ fa: "مقدار", en: "Value" })}>
+										<Input
+											required
+											dir="ltr"
+											value={value}
+											onChange={(event) => setValue(event.target.value)}
+											placeholder={
+												kind === "hashtag"
+													? "coffeelover"
+													: kind === "username"
+														? "some.creator"
+														: "berlin"
+											}
+										/>
+									</Field>
+								</Box>
+								<Button type="submit" loading={pending}>
+									{t({ fa: "افزودن هدف", en: "Add target" })}
+								</Button>
+							</Stack>
+						</form>
 
-					<div className="border-t border-zinc-100 pt-4">
-						<Field
-							label={t({ fa: "افزودن گروهی هشتگ", en: "Bulk add hashtags" })}
-							hint={t({
-								fa: "هر خط یک مورد یا جداشده با کاما",
-								en: "One per line or comma separated",
-							})}
-						>
-							<textarea
-								dir="ltr"
-								className="min-h-20 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm shadow-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
-								value={bulk}
-								onChange={(event) => setBulk(event.target.value)}
-								placeholder={"coffee\nspecialtycoffee\ncafevibes"}
-							/>
-						</Field>
-						<div className="mt-3">
-							<Button
-								type="button"
-								variant="outline"
-								onClick={handleBulkAdd}
-								loading={pending}
-							>
-								{t({ fa: "افزودن هشتگ‌ها", en: "Add hashtags" })}
-							</Button>
-						</div>
-					</div>
+						<Box sx={{ borderTop: 1, borderColor: "divider", pt: 2.5 }}>
+							<Stack spacing={1.5}>
+								<Field
+									label={t({
+										fa: "افزودن گروهی هشتگ",
+										en: "Bulk add hashtags",
+									})}
+									hint={t({
+										fa: "هر خط یک مورد یا جداشده با کاما",
+										en: "One per line or comma separated",
+									})}
+								>
+									<Textarea
+										dir="ltr"
+										value={bulk}
+										onChange={(event) => setBulk(event.target.value)}
+										placeholder={"coffee\nspecialtycoffee\ncafevibes"}
+									/>
+								</Field>
+								<Box>
+									<Button
+										type="button"
+										variant="outline"
+										onClick={handleBulkAdd}
+										loading={pending}
+									>
+										{t({ fa: "افزودن هشتگ‌ها", en: "Add hashtags" })}
+									</Button>
+								</Box>
+							</Stack>
+						</Box>
+					</Stack>
 				</CardBody>
 			</Card>
 
@@ -261,7 +281,7 @@ function TargetsManager({
 					/>
 					<CardBody>
 						{grouped[groupKind].length === 0 ? (
-							<p className="text-sm text-zinc-500">
+							<Typography variant="body2" color="text.secondary">
 								{t(
 									{
 										fa: "هنوز هدفی از نوع {kind} نیست.",
@@ -269,33 +289,49 @@ function TargetsManager({
 									},
 									{ kind: kindSingular[groupKind] },
 								)}
-							</p>
+							</Typography>
 						) : (
-							<div className="flex flex-wrap gap-2">
+							<Stack direction="row" spacing={1} sx={{ flexWrap: "wrap" }}>
 								{grouped[groupKind].map((target) => (
-									<span
+									<Stack
 										key={target.id}
-										className="inline-flex items-center gap-2 rounded-lg border border-zinc-200 bg-zinc-50 py-1 pe-1 ps-3 text-sm"
+										direction="row"
+										spacing={0.5}
+										sx={{
+											alignItems: "center",
+											border: 1,
+											borderColor: "divider",
+											borderRadius: 2,
+											bgcolor: "action.hover",
+											py: 0.5,
+											ps: 1.25,
+											pe: 0.5,
+										}}
 									>
-										<span
+										<Typography
+											variant="body2"
 											dir={target.kind === "hashtag" ? "ltr" : undefined}
-											className={
-												target.enabled
-													? "text-zinc-800"
-													: "text-zinc-400 line-through"
-											}
+											sx={{
+												color: target.enabled
+													? "text.primary"
+													: "text.disabled",
+												textDecoration: target.enabled
+													? "none"
+													: "line-through",
+											}}
 										>
 											{target.kind === "hashtag"
 												? `#${target.value}`
 												: target.value}
-										</span>
+										</Typography>
 										{!target.enabled ? (
 											<Badge variant="paused">
 												{t({ fa: "خاموش", en: "off" })}
 											</Badge>
 										) : null}
-										<button
-											type="button"
+										<Button
+											size="sm"
+											variant="ghost"
 											onClick={() =>
 												run(() =>
 													toggleTarget({
@@ -307,14 +343,15 @@ function TargetsManager({
 													}),
 												)
 											}
-											className="rounded-md px-2 py-0.5 text-xs text-zinc-500 hover:bg-zinc-200"
 										>
 											{target.enabled
 												? t({ fa: "غیرفعال", en: "Disable" })
 												: t({ fa: "فعال", en: "Enable" })}
-										</button>
-										<button
-											type="button"
+										</Button>
+										<Button
+											size="sm"
+											variant="ghost"
+											sx={{ color: "error.main" }}
 											onClick={() =>
 												run(() =>
 													removeTarget({
@@ -322,17 +359,16 @@ function TargetsManager({
 													}),
 												)
 											}
-											className="rounded-md px-2 py-0.5 text-xs text-red-600 hover:bg-red-50"
 										>
 											{t({ fa: "حذف", en: "Remove" })}
-										</button>
-									</span>
+										</Button>
+									</Stack>
 								))}
-							</div>
+							</Stack>
 						)}
 					</CardBody>
 				</Card>
 			))}
-		</div>
+		</PageStack>
 	);
 }

@@ -31,6 +31,13 @@ def _require(name: str) -> str:
     return value
 
 
+def _page_load_strategy() -> str:
+    value = os.getenv("WORKER_PAGE_LOAD_STRATEGY", "eager").strip().lower()
+    if value not in {"normal", "eager", "none"}:
+        return "eager"
+    return value
+
+
 @dataclass(frozen=True)
 class Config:
     api_url: str
@@ -44,6 +51,12 @@ class Config:
     version: str
     default_proxy: str | None
     code_timeout_seconds: float
+    page_delay: int
+    page_load_timeout: int
+    page_load_strategy: str
+    implicit_wait: float
+    window_width: int
+    window_height: int
 
 
 def load_config() -> Config:
@@ -64,7 +77,7 @@ def load_config() -> Config:
         api_token=_require("WORKER_API_TOKEN"),
         encryption_key=_require("CREDENTIALS_ENCRYPTION_KEY"),
         worker_name=os.getenv("WORKER_NAME", "worker-1"),
-        poll_seconds=float(os.getenv("WORKER_POLL_SECONDS", "20")),
+        poll_seconds=float(os.getenv("WORKER_POLL_SECONDS", "3")),
         concurrency=int(os.getenv("WORKER_CONCURRENCY", "1")),
         instapy_path=instapy_path,
         headless=os.getenv("WORKER_HEADLESS", "true").lower()
@@ -74,4 +87,19 @@ def load_config() -> Config:
         code_timeout_seconds=float(
             os.getenv("WORKER_CODE_TIMEOUT_SECONDS", "900")
         ),
+        page_delay=int(os.getenv("WORKER_PAGE_DELAY", "5")),
+        page_load_timeout=int(os.getenv("WORKER_PAGE_LOAD_TIMEOUT", "20")),
+        # `eager` returns control at DOMContentLoaded instead of waiting for
+        # every image/analytics request. Instagram is a SPA, so waiting for
+        # the full load event can add tens of seconds to every navigation.
+        page_load_strategy=_page_load_strategy(),
+        # InstaPy hard-codes a 5s implicit wait during login. Capping it keeps
+        # missing-element checks fast; the explicit waits still cover slow
+        # renders.
+        implicit_wait=float(os.getenv("WORKER_IMPLICIT_WAIT", "1")),
+        # InstaPy's mobile viewport (414x896) makes Instagram hide the comment
+        # box behind a toggle whose selector is unreliable. A desktop viewport
+        # keeps the comment input visible and avoids those failures.
+        window_width=int(os.getenv("WORKER_WINDOW_WIDTH", "1366")),
+        window_height=int(os.getenv("WORKER_WINDOW_HEIGHT", "900")),
     )

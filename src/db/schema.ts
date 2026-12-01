@@ -44,6 +44,10 @@ export const targetKindEnum = pgEnum("target_kind", [
 	"username",
 	"location",
 ]);
+export const growthModeEnum = pgEnum("growth_mode", [
+	"hashtag_engagement",
+	"classic",
+]);
 export const jobTypeEnum = pgEnum("job_type", [
 	"growth_run",
 	"account_sync",
@@ -147,6 +151,11 @@ export const instagramAccounts = pgTable(
 		followers: integer("followers").notNull().default(0),
 		following: integer("following").notNull().default(0),
 		posts: integer("posts").notNull().default(0),
+		/** Public profile details shown on the dashboard. */
+		fullName: text("full_name"),
+		bio: text("bio"),
+		profilePicUrl: text("profile_pic_url"),
+		profileSyncedAt: timestamp("profile_synced_at", { withTimezone: true }),
 		lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
 		lastRunAt: timestamp("last_run_at", { withTimezone: true }),
 		lastError: text("last_error"),
@@ -176,12 +185,62 @@ export const growthSettings = pgTable(
 			.unique(),
 		enabled: boolean("enabled").notNull().default(false),
 
-		// Which activities are allowed
+		/**
+		 * Which automation engine runs the job. `hashtag_engagement` mirrors
+		 * `instapy-00/hashtag_engagement.py`; `classic` keeps the original
+		 * InstaPy phase list. The hashtag engagement mode is the default.
+		 */
+		mode: growthModeEnum("mode").notNull().default("hashtag_engagement"),
+
+		// Which activities are allowed (classic mode)
 		likeByTags: boolean("like_by_tags").notNull().default(true),
 		followByTags: boolean("follow_by_tags").notNull().default(false),
 		interactByUsers: boolean("interact_by_users").notNull().default(false),
 		unfollowEnabled: boolean("unfollow_enabled").notNull().default(false),
 		watchStories: boolean("watch_stories").notNull().default(false),
+
+		// Which independent tasks run in hashtag engagement mode
+		hashtagTaskEnabled: boolean("hashtag_task_enabled").notNull().default(true),
+		hashtagUnfollowTaskEnabled: boolean("hashtag_unfollow_task_enabled")
+			.notNull()
+			.default(true),
+		hashtagCommentsTaskEnabled: boolean("hashtag_comments_task_enabled")
+			.notNull()
+			.default(true),
+		hashtagStoriesTaskEnabled: boolean("hashtag_stories_task_enabled")
+			.notNull()
+			.default(true),
+		/** Include the script's built-in Persian hashtag list. */
+		useBuiltInHashtags: boolean("use_built_in_hashtags")
+			.notNull()
+			.default(true),
+
+		/**
+		 * Hashtag engagement pacing. These mirror the script's command-line
+		 * options and are ignored by classic mode.
+		 */
+		postsPerHashtag: integer("posts_per_hashtag").notNull().default(1),
+		candidatesPerHashtag: integer("candidates_per_hashtag")
+			.notNull()
+			.default(5),
+		includeTopPosts: boolean("include_top_posts").notNull().default(false),
+		unfollowAfterDays: integer("unfollow_after_days").notNull().default(3),
+		replyPercentage: integer("reply_percentage").notNull().default(30),
+		likeCommentsAccounts: integer("like_comments_accounts")
+			.notNull()
+			.default(3),
+		likeCommentsPosts: integer("like_comments_posts").notNull().default(1),
+		likeCommentsPerPost: integer("like_comments_per_post").notNull().default(2),
+		storyAccounts: integer("story_accounts").notNull().default(5),
+		maxLikesHourly: integer("max_likes_hourly").notNull().default(25),
+		maxCommentsHourly: integer("max_comments_hourly").notNull().default(5),
+		maxFollowsHourly: integer("max_follows_hourly").notNull().default(10),
+		maxUnfollowsHourly: integer("max_unfollows_hourly").notNull().default(10),
+		maxRunMinutes: integer("max_run_minutes").notNull().default(45),
+		minHoursBetweenRuns: integer("min_hours_between_runs").notNull().default(3),
+		chunkSize: integer("chunk_size").notNull().default(4),
+		chunkPauseMin: integer("chunk_pause_min").notNull().default(2),
+		chunkPauseMax: integer("chunk_pause_max").notNull().default(4),
 
 		// Daily budget
 		runsPerDay: integer("runs_per_day").notNull().default(4),
@@ -193,9 +252,11 @@ export const growthSettings = pgTable(
 
 		// Per-run behaviour
 		interactionsPerRun: integer("interactions_per_run").notNull().default(30),
-		followPercentage: integer("follow_percentage").notNull().default(30),
-		commentPercentage: integer("comment_percentage").notNull().default(10),
+		followPercentage: integer("follow_percentage").notNull().default(80),
+		commentPercentage: integer("comment_percentage").notNull().default(50),
 		comments: jsonb("comments").$type<string[]>().notNull().default([]),
+		/** Replies used by hashtag engagement's comment-like task. */
+		replies: jsonb("replies").$type<string[]>().notNull().default([]),
 
 		// Filters
 		blacklistTags: jsonb("blacklist_tags")
@@ -215,7 +276,13 @@ export const growthSettings = pgTable(
 		maxFollowers: integer("max_followers"),
 		minFollowing: integer("min_following"),
 		maxFollowing: integer("max_following"),
-		maxPostAgeDays: integer("max_post_age_days"),
+		/**
+		 * Only follow accounts whose follower/following counts differ by at
+		 * most this many. Null disables the filter. Applies to follows only,
+		 * never to likes, comments or stories.
+		 */
+		maxFollowDifference: integer("max_follow_difference").default(5000),
+		maxPostAgeDays: integer("max_post_age_days").default(7),
 		skipPrivateAccounts: boolean("skip_private_accounts")
 			.notNull()
 			.default(true),

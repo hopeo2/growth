@@ -27,6 +27,21 @@ shared `CREDENTIALS_ENCRYPTION_KEY`.
 | `events.py` | `logging.Handler` that turns InstaPy logs into activity events. |
 | `runner.py` | Builds an `InstaPy` instance from the job payload and runs it. |
 
+## Growth modes
+
+Growth settings choose which engine runs a `growth_run` job:
+
+- **Default — hashtag engagement** (`hashtag_engagement`): mirrors
+  `instapy-00/hashtag_engagement.py`. It rotates through the configured and
+  built-in hashtag lists, optionally unfollows non-followers, watches stories
+  of followed accounts, and likes/replies to their comments. The new controls
+  in the settings page map directly to the script's safety limits.
+- **Classic — InstaPy phases** (`classic`): keeps the previous phase list
+  (`like_by_tags`, `follow_by_tags`, `interact_by_users`, ...).
+
+Both modes share login, verification-code handling, cancellation and the
+`/api/worker/*` events, so only the growth phase body changes.
+
 ## Setup
 
 1. **System packages** (Firefox/geckodriver are installed by InstaPy's
@@ -62,8 +77,15 @@ shared `CREDENTIALS_ENCRYPTION_KEY`.
    CREDENTIALS_ENCRYPTION_KEY="<same value as the web app>"
    INSTAPY_PATH="./instapy-00"
    WORKER_NAME="worker-1"
-   WORKER_POLL_SECONDS="20"
+   WORKER_POLL_SECONDS="3"
    WORKER_HEADLESS="true"
+   # Faster Selenium waits; raise them if Instagram is slow on your network.
+   WORKER_PAGE_DELAY="5"
+   WORKER_PAGE_LOAD_TIMEOUT="20"
+   # Return control at DOMContentLoaded instead of waiting for every image.
+   WORKER_PAGE_LOAD_STRATEGY="eager"
+   # Cap InstaPy's hard-coded implicit wait so missing-element probes are fast.
+   WORKER_IMPLICIT_WAIT="1"
    # Fallback proxy for accounts without their own (see "Proxies" below):
    # WORKER_DEFAULT_PROXY="http://user:pass@proxy-host:8080"
    ```

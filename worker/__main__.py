@@ -21,7 +21,7 @@ from types import FrameType
 
 from .api import ApiError, WorkerApi
 from .config import load_config
-from .runner import JobDeferred, JobRunner
+from .runner import JobCanceled, JobDeferred, JobRunner
 
 logging.basicConfig(
     level=logging.INFO,
@@ -72,8 +72,9 @@ def main() -> int:
 
         if not job or not account:
             empty_polls += 1
-            # Back off a little when the queue stays empty.
-            _sleep(min(config.poll_seconds * (1 + empty_polls // 10), 120))
+            # Back off a little when the queue stays empty, but keep the worker
+            # responsive so a newly queued login job starts almost immediately.
+            _sleep(min(config.poll_seconds * (1 + empty_polls // 10), 30))
             continue
 
         empty_polls = 0
@@ -85,14 +86,38 @@ def main() -> int:
             account.get("username"),
         )
 
+        # Report success as soon as the login is confirmed, before InstaPy
+        # tears Firefox down. Browser shutdown can take several seconds and
+        # the dashboard should not keep showing "running" until it finishes.
+        completed = False
+
+        def on_success(report):
+            nonlocal completed
+            try:
+                api.complete(job_id, report)
+                completed = True
+                logger.info(
+                    "Job %s completed: %s", job_id, report.get("stats")
+                )
+            except ApiError as exc:
+                # Fall back to the normal completion after teardown.
+                logger.warning(
+                    "Could not report completion for %s yet: %s", job_id, exc
+                )
+
         try:
-            report = runner.run(job, account)
-            api.complete(job_id, report)
-            logger.info("Job %s completed: %s", job_id, report.get("stats"))
+            report = runner.run(job, account, on_success=on_success)
+            if not completed:
+                api.complete(job_id, report)
+                logger.info("Job %s completed: %s", job_id, report.get("stats"))
         except JobDeferred as exc:
             # The worker already recorded the job's next state (e.g. a security
             # check waiting on the user); leave it alone.
             logger.info("Job %s deferred: %s", job_id, exc)
+        except JobCanceled as exc:
+            # The user canceled the job; the server already has the final
+            # state, so do not report success or failure.
+            logger.info("Job %s canceled: %s", job_id, exc)
         except Exception as exc:  # noqa: BLE001 - report any failure and continue
             logger.exception("Job %s failed", job_id)
             try:

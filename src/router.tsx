@@ -1,4 +1,6 @@
 import { createRouter as createTanStackRouter } from "@tanstack/react-router";
+
+import { PageLoader } from "@/components/loading";
 import { routeTree } from "./routeTree.gen";
 
 export function getRouter() {
@@ -7,6 +9,9 @@ export function getRouter() {
 		scrollRestoration: true,
 		defaultPreload: "intent",
 		defaultPreloadStaleTime: 0,
+		defaultPendingComponent: () => <PageLoader />,
+		defaultPendingMs: 120,
+		defaultPendingMinMs: 320,
 	});
 
 	return router;

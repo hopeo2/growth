@@ -1,9 +1,29 @@
+import InboxOutlined from "@mui/icons-material/InboxOutlined";
+import AlertMui from "@mui/material/Alert";
+import Box from "@mui/material/Box";
+import ButtonMui from "@mui/material/Button";
+import CardMui from "@mui/material/Card";
+import CardContent from "@mui/material/CardContent";
+import CheckboxMui from "@mui/material/Checkbox";
+import Chip from "@mui/material/Chip";
+import CircularProgress from "@mui/material/CircularProgress";
+import FormControlLabel from "@mui/material/FormControlLabel";
+import FormHelperText from "@mui/material/FormHelperText";
+import NativeSelect from "@mui/material/NativeSelect";
+import OutlinedInput from "@mui/material/OutlinedInput";
+import Stack from "@mui/material/Stack";
+import type { SxProps, Theme } from "@mui/material/styles";
+import Table from "@mui/material/Table";
+import TableBody from "@mui/material/TableBody";
+import TableCell from "@mui/material/TableCell";
+import TableContainer from "@mui/material/TableContainer";
+import TableHead from "@mui/material/TableHead";
+import TableRow from "@mui/material/TableRow";
+import Typography from "@mui/material/Typography";
 import type {
 	ButtonHTMLAttributes,
-	InputHTMLAttributes,
+	ChangeEventHandler,
 	ReactNode,
-	SelectHTMLAttributes,
-	TextareaHTMLAttributes,
 } from "react";
 
 import { cn } from "@/lib/utils";
@@ -15,19 +35,16 @@ import { cn } from "@/lib/utils";
 export function Card({
 	children,
 	className,
+	sx,
 }: {
 	children: ReactNode;
 	className?: string;
+	sx?: SxProps<Theme>;
 }) {
 	return (
-		<div
-			className={cn(
-				"rounded-xl border border-zinc-200 bg-white shadow-sm",
-				className,
-			)}
-		>
+		<CardMui className={className} sx={sx}>
 			{children}
-		</div>
+		</CardMui>
 	);
 }
 
@@ -43,31 +60,54 @@ export function CardHeader({
 	className?: string;
 }) {
 	return (
-		<div
-			className={cn(
-				"flex flex-wrap items-start justify-between gap-3 border-b border-zinc-100 px-5 py-4",
-				className,
-			)}
+		<Stack
+			direction={{ xs: "column", sm: "row" }}
+			spacing={1.5}
+			className={className}
+			sx={{
+				alignItems: { xs: "flex-start", sm: "center" },
+				justifyContent: "space-between",
+				px: 2.5,
+				py: 2,
+				borderBottom: 1,
+				borderColor: "divider",
+			}}
 		>
-			<div>
-				<h2 className="text-sm font-semibold text-zinc-900">{title}</h2>
+			<Box sx={{ minWidth: 0 }}>
+				<Typography variant="subtitle1" component="h2">
+					{title}
+				</Typography>
 				{description ? (
-					<p className="mt-0.5 text-xs text-zinc-500">{description}</p>
+					<Typography variant="body2" color="text.secondary" sx={{ mt: 0.25 }}>
+						{description}
+					</Typography>
 				) : null}
-			</div>
-			{action}
-		</div>
+			</Box>
+			{action ? <Box sx={{ flexShrink: 0 }}>{action}</Box> : null}
+		</Stack>
 	);
 }
 
 export function CardBody({
 	children,
 	className,
+	sx,
 }: {
 	children: ReactNode;
 	className?: string;
+	sx?: SxProps<Theme>;
 }) {
-	return <div className={cn("px-5 py-4", className)}>{children}</div>;
+	return (
+		<CardContent
+			className={className}
+			sx={[
+				{ p: 2.5, "&:last-child": { pb: 2.5 } },
+				...(Array.isArray(sx) ? sx : [sx]),
+			]}
+		>
+			{children}
+		</CardContent>
+	);
 }
 
 /* ------------------------------------------------------------------ */
@@ -82,20 +122,6 @@ type ButtonVariant =
 	| "danger"
 	| "success";
 
-const BUTTON_VARIANTS: Record<ButtonVariant, string> = {
-	primary:
-		"bg-indigo-600 text-white hover:bg-indigo-500 focus-visible:outline-indigo-600",
-	secondary:
-		"bg-zinc-900 text-white hover:bg-zinc-800 focus-visible:outline-zinc-900",
-	outline:
-		"border border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-50 focus-visible:outline-zinc-400",
-	ghost: "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900",
-	danger:
-		"bg-red-600 text-white hover:bg-red-500 focus-visible:outline-red-600",
-	success:
-		"bg-emerald-600 text-white hover:bg-emerald-500 focus-visible:outline-emerald-600",
-};
-
 export function Button({
 	variant = "primary",
 	size = "md",
@@ -103,34 +129,52 @@ export function Button({
 	className,
 	children,
 	disabled,
+	startIcon,
+	sx,
 	...props
 }: {
 	variant?: ButtonVariant;
 	size?: "sm" | "md" | "lg";
 	loading?: boolean;
 	children: ReactNode;
-} & ButtonHTMLAttributes<HTMLButtonElement>) {
-	const sizes = {
-		sm: "px-2.5 py-1.5 text-xs",
-		md: "px-3.5 py-2 text-sm",
-		lg: "px-4 py-2.5 text-sm",
-	};
+	startIcon?: ReactNode;
+	sx?: SxProps<Theme>;
+} & Omit<ButtonHTMLAttributes<HTMLButtonElement>, "color">) {
+	const muiSize = size === "sm" ? "small" : size === "lg" ? "large" : "medium";
+	const color =
+		variant === "danger"
+			? "error"
+			: variant === "success"
+				? "success"
+				: variant === "secondary"
+					? "secondary"
+					: "primary";
+	const muiVariant =
+		variant === "outline"
+			? "outlined"
+			: variant === "ghost"
+				? "text"
+				: "contained";
+
 	return (
-		<button
+		<ButtonMui
 			{...props}
 			disabled={disabled || loading}
-			className={cn(
-				"inline-flex items-center justify-center gap-2 rounded-lg font-medium transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-60",
-				BUTTON_VARIANTS[variant],
-				sizes[size],
-				className,
-			)}
+			color={color}
+			variant={muiVariant}
+			size={muiSize}
+			className={className}
+			sx={sx}
+			startIcon={
+				loading ? (
+					<CircularProgress size={16} thickness={5} color="inherit" />
+				) : (
+					startIcon
+				)
+			}
 		>
-			{loading ? (
-				<span className="size-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />
-			) : null}
 			{children}
-		</button>
+		</ButtonMui>
 	);
 }
 
@@ -152,66 +196,186 @@ export function Field({
 	className?: string;
 }) {
 	return (
-		// biome-ignore lint/a11y/noLabelWithoutControl: the control is passed via `children`
-		<label className={cn("block", className)}>
-			<span className="mb-1.5 block text-xs font-medium text-zinc-700">
+		<Box component="label" className={className} sx={{ display: "block" }}>
+			<Typography
+				component="span"
+				variant="caption"
+				sx={{
+					display: "block",
+					mb: 0.75,
+					fontWeight: 650,
+					color: "text.secondary",
+				}}
+			>
 				{label}
-			</span>
+			</Typography>
 			{children}
-			{hint ? (
-				<span className="mt-1 block text-xs text-zinc-400">{hint}</span>
-			) : null}
+			{hint ? <FormHelperText sx={{ mx: 0 }}>{hint}</FormHelperText> : null}
 			{error ? (
-				<span className="mt-1 block text-xs text-red-600">{error}</span>
+				<FormHelperText error sx={{ mx: 0 }}>
+					{error}
+				</FormHelperText>
 			) : null}
-		</label>
+		</Box>
 	);
 }
 
-const inputClasses =
-	"w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 shadow-sm outline-none transition placeholder:text-zinc-400 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 disabled:bg-zinc-50";
+type InputProps = {
+	className?: string;
+	sx?: SxProps<Theme>;
+	id?: string;
+	name?: string;
+	type?: "text" | "email" | "password" | "number" | "tel" | "url" | "search";
+	value?: string | number | readonly string[];
+	defaultValue?: string | number | readonly string[];
+	onChange?: ChangeEventHandler<HTMLInputElement>;
+	placeholder?: string;
+	required?: boolean;
+	disabled?: boolean;
+	readOnly?: boolean;
+	dir?: "ltr" | "rtl" | "auto";
+	autoComplete?: string;
+	inputMode?:
+		| "none"
+		| "text"
+		| "tel"
+		| "url"
+		| "email"
+		| "numeric"
+		| "decimal"
+		| "search";
+	minLength?: number;
+	min?: string | number;
+	max?: string | number;
+	step?: string | number;
+	autoFocus?: boolean;
+	"aria-label"?: string;
+};
 
 export function Input({
 	className,
+	inputMode,
+	autoComplete,
+	minLength,
+	min,
+	max,
+	step,
+	dir,
+	sx,
 	...props
-}: InputHTMLAttributes<HTMLInputElement>) {
-	return <input {...props} className={cn(inputClasses, className)} />;
-}
-
-export function Textarea({
-	className,
-	...props
-}: TextareaHTMLAttributes<HTMLTextAreaElement>) {
+}: InputProps) {
 	return (
-		<textarea {...props} className={cn(inputClasses, "min-h-20", className)} />
+		<OutlinedInput
+			{...props}
+			dir={dir}
+			size="small"
+			fullWidth
+			className={className}
+			inputProps={{
+				inputMode,
+				autoComplete,
+				minLength,
+				min,
+				max,
+				step,
+				dir,
+			}}
+			sx={[{ fontSize: 14 }, ...(Array.isArray(sx) ? sx : [sx])]}
+		/>
 	);
 }
 
-export function Select({
-	className,
-	children,
-	...props
-}: SelectHTMLAttributes<HTMLSelectElement>) {
+type TextareaProps = {
+	className?: string;
+	sx?: SxProps<Theme>;
+	id?: string;
+	name?: string;
+	value?: string | number | readonly string[];
+	defaultValue?: string | number | readonly string[];
+	onChange?: ChangeEventHandler<HTMLTextAreaElement>;
+	placeholder?: string;
+	required?: boolean;
+	disabled?: boolean;
+	readOnly?: boolean;
+	dir?: "ltr" | "rtl" | "auto";
+	rows?: number;
+	"aria-label"?: string;
+};
+
+export function Textarea({ className, dir, sx, ...props }: TextareaProps) {
 	return (
-		<select {...props} className={cn(inputClasses, "pr-8", className)}>
+		<OutlinedInput
+			{...props}
+			multiline
+			minRows={4}
+			fullWidth
+			className={className}
+			dir={dir}
+			inputProps={{ dir }}
+			sx={[{ fontSize: 14 }, ...(Array.isArray(sx) ? sx : [sx])]}
+		/>
+	);
+}
+
+type SelectProps = {
+	className?: string;
+	sx?: SxProps<Theme>;
+	id?: string;
+	name?: string;
+	value?: string | number | readonly string[];
+	defaultValue?: string | number | readonly string[];
+	onChange?: ChangeEventHandler<HTMLSelectElement>;
+	required?: boolean;
+	disabled?: boolean;
+	dir?: "ltr" | "rtl" | "auto";
+	children?: ReactNode;
+	"aria-label"?: string;
+};
+
+export function Select({ className, children, sx, ...props }: SelectProps) {
+	return (
+		<NativeSelect
+			{...props}
+			className={className}
+			fullWidth
+			input={<OutlinedInput size="small" />}
+			sx={sx}
+		>
 			{children}
-		</select>
+		</NativeSelect>
 	);
 }
 
 export function Checkbox({
 	label,
-	...props
-}: { label: ReactNode } & InputHTMLAttributes<HTMLInputElement>) {
+	className,
+	checked,
+	onChange,
+	disabled,
+	name,
+}: {
+	label: ReactNode;
+	className?: string;
+	checked?: boolean;
+	onChange?: ChangeEventHandler<HTMLInputElement>;
+	disabled?: boolean;
+	name?: string;
+}) {
 	return (
-		<label className="inline-flex cursor-pointer items-center gap-2 text-sm text-zinc-700">
-			<input
-				type="checkbox"
-				{...props}
-				className="size-4 rounded border-zinc-300 text-indigo-600 focus:ring-indigo-500"
-			/>
-			{label}
-		</label>
+		<FormControlLabel
+			className={className}
+			control={
+				<CheckboxMui
+					size="small"
+					checked={checked}
+					onChange={onChange}
+					disabled={disabled}
+					name={name}
+				/>
+			}
+			label={<Typography variant="body2">{label}</Typography>}
+			sx={{ m: 0, alignItems: "flex-start" }}
+		/>
 	);
 }
 
@@ -219,34 +383,63 @@ export function Checkbox({
 /* Badge                                                               */
 /* ------------------------------------------------------------------ */
 
-const BADGE_VARIANTS: Record<string, string> = {
-	active: "bg-emerald-50 text-emerald-700 ring-emerald-600/20",
-	succeeded: "bg-emerald-50 text-emerald-700 ring-emerald-600/20",
-	online: "bg-emerald-50 text-emerald-700 ring-emerald-600/20",
-	idle: "bg-emerald-50 text-emerald-700 ring-emerald-600/20",
-	running: "bg-blue-50 text-blue-700 ring-blue-600/20",
-	busy: "bg-blue-50 text-blue-700 ring-blue-600/20",
-	queued: "bg-amber-50 text-amber-700 ring-amber-600/20",
-	awaiting_code: "bg-amber-50 text-amber-700 ring-amber-600/20",
-	security_check: "bg-amber-50 text-amber-700 ring-amber-600/20",
-	pending: "bg-amber-50 text-amber-700 ring-amber-600/20",
-	paused: "bg-zinc-100 text-zinc-600 ring-zinc-500/20",
-	canceled: "bg-zinc-100 text-zinc-600 ring-zinc-500/20",
-	offline: "bg-zinc-100 text-zinc-600 ring-zinc-500/20",
-	error: "bg-red-50 text-red-700 ring-red-600/20",
-	failed: "bg-red-50 text-red-700 ring-red-600/20",
-	suspended: "bg-red-50 text-red-700 ring-red-600/20",
-	warning: "bg-amber-50 text-amber-700 ring-amber-600/20",
-	verification_required: "bg-amber-50 text-amber-700 ring-amber-600/20",
-	admin: "bg-indigo-50 text-indigo-700 ring-indigo-600/20",
-	like: "bg-pink-50 text-pink-700 ring-pink-600/20",
-	follow: "bg-indigo-50 text-indigo-700 ring-indigo-600/20",
-	unfollow: "bg-amber-50 text-amber-700 ring-amber-600/20",
-	comment: "bg-sky-50 text-sky-700 ring-sky-600/20",
-	story: "bg-violet-50 text-violet-700 ring-violet-600/20",
-	login: "bg-emerald-50 text-emerald-700 ring-emerald-600/20",
-	info: "bg-zinc-100 text-zinc-600 ring-zinc-500/20",
-	default: "bg-zinc-100 text-zinc-700 ring-zinc-500/20",
+const BADGE_COLORS: Record<
+	string,
+	{
+		color:
+			| "default"
+			| "primary"
+			| "secondary"
+			| "error"
+			| "info"
+			| "success"
+			| "warning";
+		sx?: SxProps<Theme>;
+	}
+> = {
+	active: { color: "success" },
+	succeeded: { color: "success" },
+	online: { color: "success" },
+	idle: { color: "success" },
+	running: { color: "info" },
+	busy: { color: "info" },
+	queued: { color: "warning" },
+	awaiting_code: { color: "warning" },
+	security_check: { color: "warning" },
+	pending: { color: "warning" },
+	paused: { color: "default" },
+	canceled: { color: "default" },
+	offline: { color: "default" },
+	error: { color: "error" },
+	failed: { color: "error" },
+	suspended: { color: "error" },
+	warning: { color: "warning" },
+	verification_required: { color: "warning" },
+	admin: { color: "primary" },
+	like: {
+		color: "secondary",
+		sx: (theme: Theme) => ({
+			bgcolor:
+				theme.palette.mode === "dark" ? "rgba(236, 72, 153, 0.16)" : "#fce7f3",
+			color: theme.palette.mode === "dark" ? "#f9a8d4" : "#9d174d",
+			borderColor: theme.palette.mode === "dark" ? "#9d174d" : "#f9a8d4",
+		}),
+	},
+	follow: { color: "primary" },
+	unfollow: { color: "warning" },
+	comment: { color: "info" },
+	story: {
+		color: "secondary",
+		sx: (theme: Theme) => ({
+			bgcolor:
+				theme.palette.mode === "dark" ? "rgba(168, 85, 247, 0.16)" : "#f3e8ff",
+			color: theme.palette.mode === "dark" ? "#d8b4fe" : "#6b21a8",
+			borderColor: theme.palette.mode === "dark" ? "#6b21a8" : "#d8b4fe",
+		}),
+	},
+	login: { color: "success" },
+	info: { color: "default" },
+	default: { color: "default" },
 };
 
 export function Badge({
@@ -259,16 +452,16 @@ export function Badge({
 	className?: string;
 }) {
 	const key = variant ?? "default";
+	const definition = BADGE_COLORS[key] ?? BADGE_COLORS.default;
 	return (
-		<span
-			className={cn(
-				"inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium ring-1 ring-inset",
-				BADGE_VARIANTS[key] ?? BADGE_VARIANTS.default,
-				className,
-			)}
-		>
-			{children}
-		</span>
+		<Chip
+			label={children}
+			size="small"
+			variant="outlined"
+			color={definition.color}
+			className={className}
+			sx={definition.sx}
+		/>
 	);
 }
 
@@ -290,34 +483,90 @@ export function StatCard({
 	tone?: "default" | "indigo" | "emerald" | "amber" | "red";
 }) {
 	const tones = {
-		default: "bg-zinc-100 text-zinc-600",
-		indigo: "bg-indigo-50 text-indigo-600",
-		emerald: "bg-emerald-50 text-emerald-600",
-		amber: "bg-amber-50 text-amber-600",
-		red: "bg-red-50 text-red-600",
+		default: {
+			bg: "#f4f4f5",
+			fg: "#52525b",
+			darkBg: "rgba(161, 161, 170, 0.14)",
+			darkFg: "#d4d4d8",
+		},
+		indigo: {
+			bg: "#eef2ff",
+			fg: "#4f46e5",
+			darkBg: "rgba(129, 140, 248, 0.16)",
+			darkFg: "#a5b4fc",
+		},
+		emerald: {
+			bg: "#ecfdf5",
+			fg: "#059669",
+			darkBg: "rgba(52, 211, 153, 0.16)",
+			darkFg: "#6ee7b7",
+		},
+		amber: {
+			bg: "#fffbeb",
+			fg: "#d97706",
+			darkBg: "rgba(251, 191, 36, 0.16)",
+			darkFg: "#fcd34d",
+		},
+		red: {
+			bg: "#fef2f2",
+			fg: "#dc2626",
+			darkBg: "rgba(248, 113, 113, 0.16)",
+			darkFg: "#fca5a5",
+		},
 	};
+	const palette = tones[tone];
+
 	return (
-		<Card>
-			<div className="flex items-start justify-between gap-3 px-5 py-4">
-				<div>
-					<p className="text-xs font-medium tracking-wide text-zinc-500 uppercase">
-						{label}
-					</p>
-					<p className="mt-1.5 text-2xl font-semibold text-zinc-900">{value}</p>
-					{hint ? <p className="mt-1 text-xs text-zinc-500">{hint}</p> : null}
-				</div>
-				{icon ? (
-					<span
-						className={cn(
-							"flex size-9 items-center justify-center rounded-lg text-base",
-							tones[tone],
-						)}
-					>
-						{icon}
-					</span>
-				) : null}
-			</div>
-		</Card>
+		<CardMui>
+			<CardContent sx={{ p: 2.5, "&:last-child": { pb: 2.5 } }}>
+				<Stack
+					direction="row"
+					spacing={2}
+					sx={{ justifyContent: "space-between" }}
+				>
+					<Box sx={{ minWidth: 0 }}>
+						<Typography
+							variant="caption"
+							sx={{
+								fontWeight: 700,
+								letterSpacing: "0.06em",
+								textTransform: "uppercase",
+								color: "text.secondary",
+							}}
+						>
+							{label}
+						</Typography>
+						<Typography variant="h5" sx={{ mt: 0.75, lineHeight: 1.15 }}>
+							{value}
+						</Typography>
+						{hint ? (
+							<Typography variant="caption" color="text.secondary">
+								{hint}
+							</Typography>
+						) : null}
+					</Box>
+					{icon ? (
+						<Box
+							sx={(theme) => ({
+								width: 40,
+								height: 40,
+								borderRadius: 2,
+								display: "grid",
+								placeItems: "center",
+								fontSize: 20,
+								bgcolor:
+									theme.palette.mode === "dark" ? palette.darkBg : palette.bg,
+								color:
+									theme.palette.mode === "dark" ? palette.darkFg : palette.fg,
+								flexShrink: 0,
+							})}
+						>
+							{icon}
+						</Box>
+					) : null}
+				</Stack>
+			</CardContent>
+		</CardMui>
 	);
 }
 
@@ -332,16 +581,10 @@ export function Alert({
 	tone?: "error" | "success" | "info" | "warning";
 	children: ReactNode;
 }) {
-	const tones = {
-		error: "border-red-200 bg-red-50 text-red-700",
-		success: "border-emerald-200 bg-emerald-50 text-emerald-700",
-		info: "border-blue-200 bg-blue-50 text-blue-700",
-		warning: "border-amber-200 bg-amber-50 text-amber-800",
-	};
 	return (
-		<div className={cn("rounded-lg border px-3.5 py-2.5 text-sm", tones[tone])}>
+		<AlertMui severity={tone} variant="standard">
 			{children}
-		</div>
+		</AlertMui>
 	);
 }
 
@@ -355,25 +598,47 @@ export function EmptyState({
 	action?: ReactNode;
 }) {
 	return (
-		<div className="flex flex-col items-center justify-center gap-2 px-6 py-12 text-center">
-			<p className="text-sm font-medium text-zinc-800">{title}</p>
+		<Stack
+			spacing={1}
+			sx={{
+				alignItems: "center",
+				justifyContent: "center",
+				px: 3,
+				py: 7,
+				textAlign: "center",
+			}}
+		>
+			<Box
+				sx={{
+					width: 48,
+					height: 48,
+					borderRadius: 3,
+					display: "grid",
+					placeItems: "center",
+					bgcolor: "action.hover",
+					color: "text.secondary",
+					mb: 1,
+				}}
+			>
+				<InboxOutlined fontSize="small" />
+			</Box>
+			<Typography variant="subtitle2">{title}</Typography>
 			{description ? (
-				<p className="max-w-sm text-xs text-zinc-500">{description}</p>
+				<Typography
+					variant="body2"
+					color="text.secondary"
+					sx={{ maxWidth: 420 }}
+				>
+					{description}
+				</Typography>
 			) : null}
-			{action}
-		</div>
+			{action ? <Box sx={{ pt: 1 }}>{action}</Box> : null}
+		</Stack>
 	);
 }
 
 export function Spinner({ className }: { className?: string }) {
-	return (
-		<span
-			className={cn(
-				"inline-block size-4 animate-spin rounded-full border-2 border-zinc-300 border-t-indigo-600",
-				className,
-			)}
-		/>
-	);
+	return <CircularProgress size={18} thickness={5} className={cn(className)} />;
 }
 
 export function PageHeader({
@@ -386,14 +651,176 @@ export function PageHeader({
 	action?: ReactNode;
 }) {
 	return (
-		<div className="flex flex-wrap items-end justify-between gap-3">
-			<div>
-				<h1 className="text-xl font-semibold text-zinc-900">{title}</h1>
+		<Stack
+			direction={{ xs: "column", sm: "row" }}
+			spacing={2}
+			sx={{
+				alignItems: { xs: "flex-start", sm: "flex-end" },
+				justifyContent: "space-between",
+			}}
+		>
+			<Box sx={{ minWidth: 0 }}>
+				<Typography variant="h4" component="h1">
+					{title}
+				</Typography>
 				{description ? (
-					<p className="mt-1 text-sm text-zinc-500">{description}</p>
+					<Typography variant="body2" color="text.secondary" sx={{ mt: 0.75 }}>
+						{description}
+					</Typography>
 				) : null}
-			</div>
-			{action}
-		</div>
+			</Box>
+			{action ? <Box sx={{ flexShrink: 0 }}>{action}</Box> : null}
+		</Stack>
+	);
+}
+
+/* ------------------------------------------------------------------ */
+/* Layout helpers                                                      */
+/* ------------------------------------------------------------------ */
+
+/** Vertical page section with consistent spacing. */
+export function PageStack({ children }: { children: ReactNode }) {
+	return <Stack spacing={3}>{children}</Stack>;
+}
+
+/** Responsive CSS grid used in place of Tailwind grid utilities. */
+export function Grid({
+	children,
+	columns = 3,
+	sx,
+}: {
+	children: ReactNode;
+	columns?: 2 | 3 | 4;
+	sx?: SxProps<Theme>;
+}) {
+	return (
+		<Box
+			sx={[
+				{
+					display: "grid",
+					gap: 2,
+					gridTemplateColumns: {
+						xs: "1fr",
+						sm: `repeat(2, minmax(0, 1fr))`,
+						lg: `repeat(${columns}, minmax(0, 1fr))`,
+					},
+				},
+				...(Array.isArray(sx) ? sx : [sx]),
+			]}
+		>
+			{children}
+		</Box>
+	);
+}
+
+/** Responsive stat grid that fills as many columns as the viewport allows. */
+export function StatGrid({ children }: { children: ReactNode }) {
+	return (
+		<Box
+			sx={{
+				display: "grid",
+				gap: 2,
+				gridTemplateColumns: {
+					xs: "1fr",
+					sm: "repeat(2, minmax(0, 1fr))",
+					xl: "repeat(4, minmax(0, 1fr))",
+				},
+			}}
+		>
+			{children}
+		</Box>
+	);
+}
+
+/** Label/value row for detail panels. */
+export function DetailRow({
+	label,
+	value,
+	mono = false,
+}: {
+	label: ReactNode;
+	value: ReactNode;
+	mono?: boolean;
+}) {
+	return (
+		<Stack
+			direction="row"
+			spacing={2}
+			sx={{
+				alignItems: "flex-start",
+				justifyContent: "space-between",
+				py: 0.75,
+			}}
+		>
+			<Typography variant="body2" color="text.secondary" sx={{ flexShrink: 0 }}>
+				{label}
+			</Typography>
+			<Box
+				sx={{
+					minWidth: 0,
+					textAlign: "end",
+					wordBreak: "break-word",
+					fontFamily: mono
+						? "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
+						: undefined,
+					fontSize: mono ? 12.5 : undefined,
+				}}
+			>
+				{value}
+			</Box>
+		</Stack>
+	);
+}
+
+export interface DataColumn<T> {
+	key: string;
+	header: ReactNode;
+	align?: "left" | "right" | "center";
+	width?: number | string;
+	render: (row: T) => ReactNode;
+}
+
+/** Compact MUI table with consistent header and hover styling. */
+export function DataTable<T>({
+	columns,
+	rows,
+	getRowKey,
+	empty,
+}: {
+	columns: DataColumn<T>[];
+	rows: T[];
+	getRowKey: (row: T) => string;
+	empty?: ReactNode;
+}) {
+	if (rows.length === 0 && empty) return <>{empty}</>;
+	return (
+		<TableContainer sx={{ overflowX: "auto" }}>
+			<Table size="small" sx={{ minWidth: 640 }}>
+				<TableHead>
+					<TableRow>
+						{columns.map((column) => (
+							<TableCell
+								key={column.key}
+								align={column.align}
+								sx={{ width: column.width, whiteSpace: "nowrap" }}
+							>
+								{column.header}
+							</TableCell>
+						))}
+					</TableRow>
+				</TableHead>
+				<TableBody>
+					{rows.map((row) => (
+						<TableRow key={getRowKey(row)} hover>
+							{columns.map((column) => (
+								<TableCell key={column.key} align={column.align}>
+									{column.render(row)}
+								</TableCell>
+							))}
+						</TableRow>
+					))}
+				</TableBody>
+			</Table>
+		</TableContainer>
 	);
 }

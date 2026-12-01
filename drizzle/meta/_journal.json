@@ -22,6 +22,27 @@
       "when": 1795909042838,
       "tag": "0002_chief_the_initiative",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796072684363,
+      "tag": "0003_old_lady_mastermind",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796075208844,
+      "tag": "0004_parallel_queen_noir",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796157634402,
+      "tag": "0005_marvelous_brother_voodoo",
+      "breakpoints": true
     }
   ]
 }

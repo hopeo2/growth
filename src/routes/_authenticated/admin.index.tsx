@@ -1,3 +1,6 @@
+import Box from "@mui/material/Box";
+import Stack from "@mui/material/Stack";
+import Typography from "@mui/material/Typography";
 import { createFileRoute } from "@tanstack/react-router";
 
 import {
@@ -5,13 +8,18 @@ import {
 	Card,
 	CardBody,
 	CardHeader,
+	DataTable,
 	EmptyState,
 	PageHeader,
+	PageStack,
 	StatCard,
+	StatGrid,
 } from "@/components/ui";
 import { getAdminOverviewFn } from "@/functions/admin.functions";
 import { statusText } from "@/lib/i18n";
 import { useI18n } from "@/lib/i18n-react";
+import { useNow } from "@/lib/now-react";
+import { useTimeZone } from "@/lib/timezone-react";
 import { formatDateTime, formatNumber, relativeTime } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/admin/")({
@@ -22,9 +30,11 @@ export const Route = createFileRoute("/_authenticated/admin/")({
 function AdminOverviewPage() {
 	const data = Route.useLoaderData();
 	const { t, lang } = useI18n();
+	const { timeZone } = useTimeZone();
+	const now = useNow();
 
 	return (
-		<div className="space-y-6">
+		<PageStack>
 			<PageHeader
 				title={t({ fa: "نمای کلی مدیریت", en: "Admin overview" })}
 				description={t({
@@ -33,7 +43,7 @@ function AdminOverviewPage() {
 				})}
 			/>
 
-			<div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+			<StatGrid>
 				<StatCard
 					label={t("nav.users")}
 					value={data.userCount}
@@ -78,27 +88,35 @@ function AdminOverviewPage() {
 					icon="🆕"
 					tone="amber"
 				/>
-			</div>
+			</StatGrid>
 
-			<div className="grid gap-6 lg:grid-cols-2">
+			<Box
+				sx={{
+					display: "grid",
+					gap: 3,
+					gridTemplateColumns: { xs: "1fr", lg: "repeat(2, minmax(0, 1fr))" },
+				}}
+			>
 				<Card>
 					<CardHeader
 						title={t({ fa: "کارها بر اساس وضعیت", en: "Jobs by status" })}
 					/>
-					<CardBody className="flex flex-wrap gap-2">
+					<CardBody>
 						{Object.keys(data.jobCounts).length === 0 ? (
-							<p className="text-sm text-zinc-500">
+							<Typography variant="body2" color="text.secondary">
 								{t({
 									fa: "هنوز کاری ثبت نشده است.",
 									en: "No jobs recorded yet.",
 								})}
-							</p>
+							</Typography>
 						) : (
-							Object.entries(data.jobCounts).map(([status, value]) => (
-								<Badge key={status} variant={status}>
-									{t(statusText(status))}: {value}
-								</Badge>
-							))
+							<Stack direction="row" spacing={1} sx={{ flexWrap: "wrap" }}>
+								{Object.entries(data.jobCounts).map(([status, value]) => (
+									<Badge key={status} variant={status}>
+										{t(statusText(status))}: {value}
+									</Badge>
+								))}
+							</Stack>
 						)}
 					</CardBody>
 				</Card>
@@ -111,103 +129,101 @@ function AdminOverviewPage() {
 							en: "Python automation workers reporting heartbeats.",
 						})}
 					/>
-					{data.workers.length === 0 ? (
-						<EmptyState
-							title={t({ fa: "ورکری آنلاین نیست", en: "No workers online" })}
-							description={t({
-								fa: "فرآیند ورکر را اجرا کنید تا کارها شروع شوند.",
-								en: "Start the worker process to begin executing jobs.",
-							})}
-						/>
-					) : (
-						<div className="overflow-x-auto">
-							<table className="w-full text-sm">
-								<thead>
-									<tr className="border-b border-zinc-100 text-start text-xs uppercase text-zinc-400">
-										<th className="px-5 py-3 font-medium">
-											{t({ fa: "نام", en: "Name" })}
-										</th>
-										<th className="px-5 py-3 font-medium">
-											{t({ fa: "وضعیت", en: "Status" })}
-										</th>
-										<th className="px-5 py-3 font-medium">
-											{t({ fa: "آخرین مشاهده", en: "Last seen" })}
-										</th>
-									</tr>
-								</thead>
-								<tbody className="divide-y divide-zinc-100">
-									{data.workers.map((worker) => (
-										<tr key={worker.id}>
-											<td className="px-5 py-3 font-medium text-zinc-800">
-												{worker.name}
-											</td>
-											<td className="px-5 py-3">
-												<Badge variant={worker.status}>
-													{t(statusText(worker.status))}
-												</Badge>
-											</td>
-											<td className="px-5 py-3 text-zinc-500">
-												{relativeTime(worker.lastHeartbeatAt, lang)}
-											</td>
-										</tr>
-									))}
-								</tbody>
-							</table>
-						</div>
-					)}
+					<DataTable
+						rows={data.workers}
+						getRowKey={(worker) => worker.id}
+						empty={
+							<EmptyState
+								title={t({ fa: "ورکری آنلاین نیست", en: "No workers online" })}
+								description={t({
+									fa: "فرآیند ورکر را اجرا کنید تا کارها شروع شوند.",
+									en: "Start the worker process to begin executing jobs.",
+								})}
+							/>
+						}
+						columns={[
+							{
+								key: "name",
+								header: t({ fa: "نام", en: "Name" }),
+								render: (worker) => (
+									<Typography variant="body2" sx={{ fontWeight: 600 }}>
+										{worker.name}
+									</Typography>
+								),
+							},
+							{
+								key: "status",
+								header: t({ fa: "وضعیت", en: "Status" }),
+								render: (worker) => (
+									<Badge variant={worker.status}>
+										{t(statusText(worker.status))}
+									</Badge>
+								),
+							},
+							{
+								key: "heartbeat",
+								header: t({ fa: "آخرین مشاهده", en: "Last seen" }),
+								render: (worker) => (
+									<Typography variant="body2" color="text.secondary">
+										{relativeTime(worker.lastHeartbeatAt, lang, now)}
+									</Typography>
+								),
+							},
+						]}
+					/>
 				</Card>
-			</div>
+			</Box>
 
 			<Card>
 				<CardHeader title={t({ fa: "ثبت‌نام‌های اخیر", en: "Recent signups" })} />
-				<div className="overflow-x-auto">
-					<table className="w-full text-sm">
-						<thead>
-							<tr className="border-b border-zinc-100 text-start text-xs uppercase text-zinc-400">
-								<th className="px-5 py-3 font-medium">
-									{t({ fa: "ایمیل", en: "Email" })}
-								</th>
-								<th className="px-5 py-3 font-medium">
-									{t({ fa: "نقش", en: "Role" })}
-								</th>
-								<th className="px-5 py-3 font-medium">
-									{t({ fa: "وضعیت", en: "Status" })}
-								</th>
-								<th className="px-5 py-3 font-medium">
-									{t({ fa: "تاریخ عضویت", en: "Joined" })}
-								</th>
-							</tr>
-						</thead>
-						<tbody className="divide-y divide-zinc-100">
-							{data.recentUsers.map((user) => (
-								<tr key={user.id}>
-									<td className="px-5 py-3 text-zinc-800">
+				<DataTable
+					rows={data.recentUsers}
+					getRowKey={(user) => user.id}
+					columns={[
+						{
+							key: "email",
+							header: t({ fa: "ایمیل", en: "Email" }),
+							render: (user) => (
+								<Stack spacing={0.25}>
+									<Typography variant="body2" sx={{ fontWeight: 600 }}>
 										{user.email}
-										{user.displayName ? (
-											<span className="ms-2 text-xs text-zinc-400">
-												{user.displayName}
-											</span>
-										) : null}
-									</td>
-									<td className="px-5 py-3">
-										<Badge variant={user.role}>
-											{t(statusText(user.role))}
-										</Badge>
-									</td>
-									<td className="px-5 py-3">
-										<Badge variant={user.status}>
-											{t(statusText(user.status))}
-										</Badge>
-									</td>
-									<td className="px-5 py-3 text-zinc-500">
-										{formatDateTime(user.createdAt, lang)}
-									</td>
-								</tr>
-							))}
-						</tbody>
-					</table>
-				</div>
+									</Typography>
+									{user.displayName ? (
+										<Typography variant="caption" color="text.secondary">
+											{user.displayName}
+										</Typography>
+									) : null}
+								</Stack>
+							),
+						},
+						{
+							key: "role",
+							header: t({ fa: "نقش", en: "Role" }),
+							render: (user) => (
+								<Badge variant={user.role}>{t(statusText(user.role))}</Badge>
+							),
+						},
+						{
+							key: "status",
+							header: t({ fa: "وضعیت", en: "Status" }),
+							render: (user) => (
+								<Badge variant={user.status}>
+									{t(statusText(user.status))}
+								</Badge>
+							),
+						},
+						{
+							key: "joined",
+							header: t({ fa: "تاریخ عضویت", en: "Joined" }),
+							render: (user) => (
+								<Typography variant="body2" color="text.secondary">
+									{formatDateTime(user.createdAt, lang, timeZone)}
+								</Typography>
+							),
+						},
+					]}
+				/>
 			</Card>
-		</div>
+		</PageStack>
 	);
 }

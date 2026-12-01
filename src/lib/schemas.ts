@@ -64,15 +64,43 @@ export const updateAccountCredentialsSchema = z.object({
 /* Growth settings                                                     */
 /* ------------------------------------------------------------------ */
 
+export const growthModeSchema = z.enum(["hashtag_engagement", "classic"]);
+
 export const growthSettingsSchema = z.object({
 	accountId: z.string().uuid(),
 	enabled: z.boolean(),
+	mode: growthModeSchema.default("hashtag_engagement"),
 
 	likeByTags: z.boolean(),
 	followByTags: z.boolean(),
 	interactByUsers: z.boolean(),
 	unfollowEnabled: z.boolean(),
 	watchStories: z.boolean(),
+
+	hashtagTaskEnabled: z.boolean(),
+	hashtagUnfollowTaskEnabled: z.boolean(),
+	hashtagCommentsTaskEnabled: z.boolean(),
+	hashtagStoriesTaskEnabled: z.boolean(),
+	useBuiltInHashtags: z.boolean(),
+
+	postsPerHashtag: z.number().int().min(1).max(10),
+	candidatesPerHashtag: z.number().int().min(1).max(50),
+	includeTopPosts: z.boolean(),
+	unfollowAfterDays: z.number().int().min(0).max(365),
+	replyPercentage: z.number().int().min(0).max(100),
+	likeCommentsAccounts: z.number().int().min(0).max(10),
+	likeCommentsPosts: z.number().int().min(0).max(3),
+	likeCommentsPerPost: z.number().int().min(0).max(5),
+	storyAccounts: z.number().int().min(0).max(20),
+	maxLikesHourly: z.number().int().min(1).max(50),
+	maxCommentsHourly: z.number().int().min(1).max(12),
+	maxFollowsHourly: z.number().int().min(1).max(20),
+	maxUnfollowsHourly: z.number().int().min(1).max(20),
+	maxRunMinutes: z.number().int().min(1).max(240),
+	minHoursBetweenRuns: z.number().int().min(0).max(168),
+	chunkSize: z.number().int().min(1).max(50),
+	chunkPauseMin: z.number().int().min(0).max(120),
+	chunkPauseMax: z.number().int().min(0).max(120),
 
 	runsPerDay: z.number().int().min(0).max(96),
 	likesPerDay: z.number().int().min(0).max(2000),
@@ -85,6 +113,7 @@ export const growthSettingsSchema = z.object({
 	followPercentage: z.number().int().min(0).max(100),
 	commentPercentage: z.number().int().min(0).max(100),
 	comments: stringList(50, 220),
+	replies: stringList(50, 220),
 
 	blacklistTags: stringList(100),
 	ignoreUsers: stringList(200, 40),
@@ -94,6 +123,7 @@ export const growthSettingsSchema = z.object({
 	maxFollowers: z.number().int().min(0).max(100_000_000).nullable(),
 	minFollowing: z.number().int().min(0).max(100_000_000).nullable(),
 	maxFollowing: z.number().int().min(0).max(100_000_000).nullable(),
+	maxFollowDifference: z.number().int().min(0).max(100_000_000).nullable(),
 	maxPostAgeDays: z.number().int().min(1).max(3650).nullable(),
 	skipPrivateAccounts: z.boolean(),
 

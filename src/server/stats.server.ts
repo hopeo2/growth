@@ -1,4 +1,4 @@
-import { eq, sql } from "drizzle-orm";
+import { and, eq, ne, sql } from "drizzle-orm";
 
 import {
 	accountStatsDaily,
@@ -25,6 +25,11 @@ export type JobReport = {
 	followers?: number;
 	following?: number;
 	posts?: number;
+	/** Public profile details fetched from the Instagram page, if available. */
+	profileFetched?: boolean;
+	fullName?: string | null;
+	bio?: string | null;
+	profilePicUrl?: string | null;
 	result?: JsonObject;
 };
 
@@ -84,11 +89,16 @@ export async function applyJobSuccess(
 	job: Job,
 	report: JobReport,
 ): Promise<void> {
+	// A job the user canceled must not be flipped back to "succeeded" when the
+	// worker finishes tearing down the browser a moment later.
+	if (job.status === "canceled") return;
+
 	const db = getDb();
 	const stats = report.stats ?? {};
+	let applied = false;
 
 	await db.transaction(async (tx) => {
-		await tx
+		const updated = await tx
 			.update(jobs)
 			.set({
 				status: "succeeded",
@@ -98,7 +108,10 @@ export async function applyJobSuccess(
 				error: null,
 				result: { ...(report.result ?? {}), stats },
 			})
-			.where(eq(jobs.id, job.id));
+			.where(and(eq(jobs.id, job.id), ne(jobs.status, "canceled")))
+			.returning({ id: jobs.id });
+		if (updated.length === 0) return;
+		applied = true;
 
 		await tx
 			.update(instagramAccounts)
@@ -114,6 +127,14 @@ export async function applyJobSuccess(
 					? { following: report.following }
 					: {}),
 				...(typeof report.posts === "number" ? { posts: report.posts } : {}),
+				...(report.profileFetched
+					? {
+							fullName: report.fullName ?? null,
+							bio: report.bio ?? null,
+							profilePicUrl: report.profilePicUrl ?? null,
+							profileSyncedAt: new Date(),
+						}
+					: {}),
 				updatedAt: new Date(),
 			})
 			.where(eq(instagramAccounts.id, job.accountId));
@@ -127,6 +148,8 @@ export async function applyJobSuccess(
 			posts: report.posts,
 		});
 	});
+
+	if (!applied) return;
 
 	await logActivity({
 		userId: job.userId,
@@ -143,13 +166,16 @@ export async function applyJobFailure(
 	job: Job,
 	message: string,
 ): Promise<"queued" | "failed"> {
+	// The user canceled the job; do not retry it or mark it failed.
+	if (job.status === "canceled") return "failed";
+
 	const db = getDb();
 	const canRetry = job.attempts < job.maxAttempts;
 	const trimmed = message.slice(0, 2000);
 
 	if (canRetry) {
 		const backoffMs = 60_000 * Math.max(1, job.attempts);
-		await db
+		const retried = await db
 			.update(jobs)
 			.set({
 				status: "queued",
@@ -159,7 +185,9 @@ export async function applyJobFailure(
 				scheduledFor: new Date(Date.now() + backoffMs),
 				updatedAt: new Date(),
 			})
-			.where(eq(jobs.id, job.id));
+			.where(and(eq(jobs.id, job.id), ne(jobs.status, "canceled")))
+			.returning({ id: jobs.id });
+		if (retried.length === 0) return "failed";
 		await logActivity({
 			userId: job.userId,
 			accountId: job.accountId,
@@ -170,8 +198,9 @@ export async function applyJobFailure(
 		return "queued";
 	}
 
+	let applied = false;
 	await db.transaction(async (tx) => {
-		await tx
+		const updated = await tx
 			.update(jobs)
 			.set({
 				status: "failed",
@@ -179,7 +208,10 @@ export async function applyJobFailure(
 				updatedAt: new Date(),
 				error: trimmed,
 			})
-			.where(eq(jobs.id, job.id));
+			.where(and(eq(jobs.id, job.id), ne(jobs.status, "canceled")))
+			.returning({ id: jobs.id });
+		if (updated.length === 0) return;
+		applied = true;
 
 		await tx
 			.update(instagramAccounts)
@@ -197,6 +229,8 @@ export async function applyJobFailure(
 			stats: { errors: 1 },
 		});
 	});
+
+	if (!applied) return "failed";
 
 	await logActivity({
 		userId: job.userId,

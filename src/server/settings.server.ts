@@ -7,6 +7,36 @@ import { requireOwnedAccount } from "./access.server";
 
 type GrowthSettingsInput = z.infer<typeof growthSettingsSchema>;
 
+/**
+ * The first migration created every row with these very conservative values.
+ * Later defaults were raised to 80% follows / 50% comments and a 5000
+ * follower-difference limit, but existing rows kept the old numbers, so
+ * hashtag-engagement runs followed/commented on only a handful of posts.
+ * Upgrade only the untouched legacy combination; an explicit choice is never
+ * overwritten.
+ */
+const LEGACY_DEFAULTS = {
+	followPercentage: 30,
+	commentPercentage: 10,
+	maxFollowDifference: 300,
+} as const;
+
+const CURRENT_DEFAULTS = {
+	followPercentage: 80,
+	commentPercentage: 50,
+	maxFollowDifference: 5000,
+} as const;
+
+function usesLegacyDefaults(row: GrowthSettings): boolean {
+	const untouched = row.updatedAt.getTime() - row.createdAt.getTime() < 60_000;
+	return (
+		untouched &&
+		row.followPercentage === LEGACY_DEFAULTS.followPercentage &&
+		row.commentPercentage === LEGACY_DEFAULTS.commentPercentage &&
+		row.maxFollowDifference === LEGACY_DEFAULTS.maxFollowDifference
+	);
+}
+
 /** Load growth settings for an account, creating the row if missing. */
 export async function ensureGrowthSettings(
 	accountId: string,
@@ -17,7 +47,16 @@ export async function ensureGrowthSettings(
 		.from(growthSettings)
 		.where(eq(growthSettings.accountId, accountId))
 		.limit(1);
-	if (rows[0]) return rows[0];
+	if (rows[0]) {
+		if (!usesLegacyDefaults(rows[0])) return rows[0];
+
+		const upgraded = await db
+			.update(growthSettings)
+			.set({ ...CURRENT_DEFAULTS, updatedAt: new Date() })
+			.where(eq(growthSettings.id, rows[0].id))
+			.returning();
+		return upgraded[0] ?? rows[0];
+	}
 
 	const inserted = await db
 		.insert(growthSettings)

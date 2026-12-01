@@ -1,3 +1,6 @@
+import Box from "@mui/material/Box";
+import Stack from "@mui/material/Stack";
+import Typography from "@mui/material/Typography";
 import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { type FormEvent, useState } from "react";
@@ -10,10 +13,13 @@ import {
 	Card,
 	CardBody,
 	CardHeader,
+	DataTable,
 	EmptyState,
 	Field,
+	Grid,
 	Input,
 	PageHeader,
+	PageStack,
 	StatCard,
 } from "@/components/ui";
 import {
@@ -22,6 +28,7 @@ import {
 } from "@/functions/accounts.functions";
 import { statusText } from "@/lib/i18n";
 import { useI18n } from "@/lib/i18n-react";
+import { useTimeZone } from "@/lib/timezone-react";
 import { useMutationAction } from "@/lib/use-mutation";
 import { formatDateTime, formatNumber } from "@/lib/utils";
 
@@ -36,6 +43,7 @@ function AccountsPage() {
 	const createAccount = useServerFn(createAccountFn);
 	const { pending, error, run } = useMutationAction();
 	const { t, lang } = useI18n();
+	const { timeZone } = useTimeZone();
 	const [showForm, setShowForm] = useState(accounts.length === 0);
 	const [username, setUsername] = useState("");
 	const [password, setPassword] = useState("");
@@ -68,8 +76,14 @@ function AccountsPage() {
 		0,
 	);
 
+	const isLoggedIn = (account: (typeof accounts)[number]) =>
+		Boolean(account.lastLoginAt) &&
+		account.status !== "error" &&
+		account.status !== "pending" &&
+		account.status !== "verification_required";
+
 	return (
-		<div className="space-y-6">
+		<PageStack>
 			<PageHeader
 				title={t("nav.accounts")}
 				description={t({
@@ -88,7 +102,7 @@ function AccountsPage() {
 				}
 			/>
 
-			<div className="grid gap-4 sm:grid-cols-3">
+			<Grid columns={3}>
 				<StatCard
 					label={t("nav.accounts")}
 					value={accounts.length}
@@ -109,7 +123,7 @@ function AccountsPage() {
 					icon="❤️"
 					tone="amber"
 				/>
-			</div>
+			</Grid>
 
 			{showForm ? (
 				<Card>
@@ -124,168 +138,213 @@ function AccountsPage() {
 						})}
 					/>
 					<CardBody>
-						<form onSubmit={handleSubmit} className="grid gap-4 sm:grid-cols-3">
-							{error ? (
-								<div className="sm:col-span-3">
-									<Alert>{error}</Alert>
-								</div>
-							) : null}
-							<Field
-								label={t({
-									fa: "نام کاربری اینستاگرام",
-									en: "Instagram username",
-								})}
-							>
-								<Input
-									required
-									dir="ltr"
-									value={username}
-									onChange={(event) => setUsername(event.target.value)}
-									placeholder="studio.cafe"
-								/>
-							</Field>
-							<Field
-								label={t({
-									fa: "رمز عبور اینستاگرام",
-									en: "Instagram password",
-								})}
-							>
-								<Input
-									type="password"
-									required
-									dir="ltr"
-									value={password}
-									onChange={(event) => setPassword(event.target.value)}
-									placeholder="••••••••"
-								/>
-							</Field>
-							<Field
-								label={t({ fa: "پروکسی (اختیاری)", en: "Proxy (optional)" })}
-								hint={t({
-									fa: "http://، https:// یا socks5://",
-									en: "http://, https:// or socks5://",
-								})}
-							>
-								<Input
-									dir="ltr"
-									value={proxy}
-									onChange={(event) => setProxy(event.target.value)}
-									placeholder="socks5://user:pass@host:1080"
-								/>
-							</Field>
-							<div className="flex flex-wrap items-center gap-3 sm:col-span-3">
-								<Button type="submit" loading={pending}>
-									{t({ fa: "اتصال حساب", en: "Connect account" })}
-								</Button>
-								<p className="text-xs text-zinc-500">
-									{t({
-										fa: "پس از اتصال، بررسی ورود اجرا می‌شود. اگر اینستاگرام کد تأیید بخواهد، در صفحه همین حساب از شما خواسته می‌شود.",
-										en: "A login check runs immediately. If Instagram asks for a verification code, you will be prompted on this account's page.",
-									})}
-								</p>
-							</div>
+						<form onSubmit={handleSubmit}>
+							<Stack spacing={2.5}>
+								{error ? <Alert>{error}</Alert> : null}
+								<Box
+									sx={{
+										display: "grid",
+										gap: 2,
+										gridTemplateColumns: {
+											xs: "1fr",
+											sm: "repeat(3, minmax(0, 1fr))",
+										},
+									}}
+								>
+									<Field
+										label={t({
+											fa: "نام کاربری اینستاگرام",
+											en: "Instagram username",
+										})}
+									>
+										<Input
+											required
+											dir="ltr"
+											value={username}
+											onChange={(event) => setUsername(event.target.value)}
+											placeholder="studio.cafe"
+										/>
+									</Field>
+									<Field
+										label={t({
+											fa: "رمز عبور اینستاگرام",
+											en: "Instagram password",
+										})}
+									>
+										<Input
+											type="password"
+											required
+											dir="ltr"
+											value={password}
+											onChange={(event) => setPassword(event.target.value)}
+											placeholder="••••••••"
+										/>
+									</Field>
+									<Field
+										label={t({
+											fa: "پروکسی (اختیاری)",
+											en: "Proxy (optional)",
+										})}
+										hint={t({
+											fa: "http://، https:// یا socks5://",
+											en: "http://, https:// or socks5://",
+										})}
+									>
+										<Input
+											dir="ltr"
+											value={proxy}
+											onChange={(event) => setProxy(event.target.value)}
+											placeholder="socks5://user:pass@host:1080"
+										/>
+									</Field>
+								</Box>
+								<Stack
+									direction={{ xs: "column", sm: "row" }}
+									spacing={2}
+									sx={{ alignItems: { sm: "center" } }}
+								>
+									<Button type="submit" loading={pending}>
+										{t({ fa: "اتصال حساب", en: "Connect account" })}
+									</Button>
+									<Typography variant="caption" color="text.secondary">
+										{t({
+											fa: "پس از اتصال، بررسی ورود اجرا می‌شود. اگر اینستاگرام کد تأیید بخواهد، در صفحه همین حساب از شما خواسته می‌شود.",
+											en: "A login check runs immediately. If Instagram asks for a verification code, you will be prompted on this account's page.",
+										})}
+									</Typography>
+								</Stack>
+							</Stack>
 						</form>
 					</CardBody>
 				</Card>
 			) : null}
 
-			{accounts.length === 0 ? (
-				<Card>
-					<EmptyState
-						title={t({ fa: "هنوز حسابی نیست", en: "No accounts yet" })}
-						description={t({
-							fa: "اولین حساب اینستاگرام خود را اضافه کنید تا خودکارسازی رشد شروع شود.",
-							en: "Add your first Instagram account to start automating growth.",
-						})}
-					/>
-				</Card>
-			) : (
-				<Card>
-					<CardHeader
-						title={t({ fa: "حساب‌های متصل", en: "Connected accounts" })}
-					/>
-					<div className="overflow-x-auto">
-						<table className="w-full text-sm">
-							<thead>
-								<tr className="border-b border-zinc-100 text-start text-xs uppercase text-zinc-400">
-									<th className="px-5 py-3 font-medium">
-										{t({ fa: "حساب", en: "Account" })}
-									</th>
-									<th className="px-5 py-3 font-medium">
-										{t({ fa: "وضعیت", en: "Status" })}
-									</th>
-									<th className="px-5 py-3 font-medium">
-										{t({ fa: "دنبال‌کننده", en: "Followers" })}
-									</th>
-									<th className="px-5 py-3 font-medium">
-										{t({ fa: "رشد", en: "Growth" })}
-									</th>
-									<th className="px-5 py-3 font-medium">
-										{t({ fa: "آخرین اجرا", en: "Last run" })}
-									</th>
-									<th className="px-5 py-3 text-end font-medium">
-										{t({ fa: "اقدامات", en: "Actions" })}
-									</th>
-								</tr>
-							</thead>
-							<tbody className="divide-y divide-zinc-100">
-								{accounts.map((account) => (
-									<tr key={account.id}>
-										<td className="px-5 py-3">
-											<Link
-												to="/accounts/$accountId"
-												params={{ accountId: account.id }}
-												className="font-medium text-zinc-900 hover:text-indigo-600"
-												dir="ltr"
-											>
-												@{account.username}
-											</Link>
-										</td>
-										<td className="px-5 py-3">
-											<Badge variant={account.status}>
-												{t(statusText(account.status))}
-											</Badge>
-										</td>
-										<td className="px-5 py-3 text-zinc-600">
-											{formatNumber(account.followers)}
-										</td>
-										<td className="px-5 py-3">
-											{account.growthEnabled ? (
-												<Badge variant="active">{t("common.enabled")}</Badge>
-											) : (
-												<Badge variant="paused">{t("common.disabled")}</Badge>
-											)}
-										</td>
-										<td className="px-5 py-3 text-zinc-500">
-											{account.lastRunAt
-												? formatDateTime(account.lastRunAt, lang)
-												: t("common.never")}
-										</td>
-										<td className="px-5 py-3">
-											<div className="flex justify-end gap-2">
-												<RunJobButton
-													accountId={account.id}
-													type="login_check"
-													variant="outline"
-													size="sm"
-													label={t({ fa: "ورود", en: "Login" })}
-												/>
-												<Link
-													to="/accounts/$accountId"
-													params={{ accountId: account.id }}
-													className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-zinc-600 hover:bg-zinc-100"
-												>
-													{t({ fa: "مدیریت", en: "Manage" })}
-												</Link>
-											</div>
-										</td>
-									</tr>
-								))}
-							</tbody>
-						</table>
-					</div>
-				</Card>
-			)}
-		</div>
+			<Card>
+				<CardHeader
+					title={t({ fa: "حساب‌های متصل", en: "Connected accounts" })}
+					description={t(
+						{ fa: "{count} حساب", en: "{count} account(s)" },
+						{ count: accounts.length },
+					)}
+				/>
+				<DataTable
+					rows={accounts}
+					getRowKey={(account) => account.id}
+					empty={
+						<EmptyState
+							title={t({ fa: "هنوز حسابی نیست", en: "No accounts yet" })}
+							description={t({
+								fa: "اولین حساب اینستاگرام خود را اضافه کنید تا خودکارسازی رشد شروع شود.",
+								en: "Add your first Instagram account to start automating growth.",
+							})}
+						/>
+					}
+					columns={[
+						{
+							key: "account",
+							header: t({ fa: "حساب", en: "Account" }),
+							render: (account) => (
+								<Link
+									to="/accounts/$accountId"
+									params={{ accountId: account.id }}
+									style={{ textDecoration: "none" }}
+								>
+									<Typography
+										variant="body2"
+										dir="ltr"
+										sx={{
+											fontWeight: 650,
+											color: "text.primary",
+											"&:hover": { color: "primary.main" },
+										}}
+									>
+										@{account.username}
+									</Typography>
+								</Link>
+							),
+						},
+						{
+							key: "status",
+							header: t({ fa: "وضعیت", en: "Status" }),
+							render: (account) => (
+								<Badge variant={account.status}>
+									{t(statusText(account.status))}
+								</Badge>
+							),
+						},
+						{
+							key: "followers",
+							header: t({ fa: "دنبال‌کننده", en: "Followers" }),
+							render: (account) => formatNumber(account.followers),
+						},
+						{
+							key: "growth",
+							header: t({ fa: "رشد", en: "Growth" }),
+							render: (account) =>
+								account.growthEnabled ? (
+									<Badge variant="active">{t("common.enabled")}</Badge>
+								) : (
+									<Badge variant="paused">{t("common.disabled")}</Badge>
+								),
+						},
+						{
+							key: "lastRun",
+							header: t({ fa: "آخرین اجرا", en: "Last run" }),
+							render: (account) => (
+								<Typography variant="body2" color="text.secondary">
+									{account.lastRunAt
+										? formatDateTime(account.lastRunAt, lang, timeZone)
+										: t("common.never")}
+								</Typography>
+							),
+						},
+						{
+							key: "actions",
+							header: t({ fa: "اقدامات", en: "Actions" }),
+							align: "right",
+							render: (account) => (
+								<Stack
+									direction="row"
+									spacing={1}
+									sx={{ justifyContent: "flex-end" }}
+								>
+									{isLoggedIn(account) ? (
+										<Badge variant="active">
+											{t({ fa: "وارد شده", en: "Signed in" })}
+										</Badge>
+									) : (
+										<RunJobButton
+											accountId={account.id}
+											type="login_check"
+											variant="outline"
+											size="sm"
+											label={t({ fa: "ورود", en: "Login" })}
+											onDone={() =>
+												router.navigate({
+													to: "/accounts/$accountId",
+													params: { accountId: account.id },
+												})
+											}
+										/>
+									)}
+									<Button
+										size="sm"
+										variant="ghost"
+										onClick={() =>
+											router.navigate({
+												to: "/accounts/$accountId",
+												params: { accountId: account.id },
+											})
+										}
+									>
+										{t({ fa: "مدیریت", en: "Manage" })}
+									</Button>
+								</Stack>
+							),
+						},
+					]}
+				/>
+			</Card>
+		</PageStack>
 	);
 }

@@ -3,10 +3,16 @@ import { z } from "zod";
 import { authMiddleware } from "@/lib/auth-middleware";
 import * as analyticsService from "@/server/analytics.server";
 
+const dashboardQuerySchema = z.object({
+	logPage: z.number().int().min(1).default(1),
+	logPageSize: z.number().int().min(1).max(50).default(10),
+});
+
 export const getDashboardFn = createServerFn({ method: "GET" })
 	.middleware([authMiddleware])
-	.handler(async ({ context }) =>
-		analyticsService.getDashboard(context.profile.id),
+	.validator(dashboardQuerySchema)
+	.handler(async ({ data, context }) =>
+		analyticsService.getDashboard(context.profile.id, data),
 	);
 
 const analyticsQuerySchema = z.object({

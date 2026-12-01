@@ -1,0 +1,1 @@
+ALTER TABLE "growth_settings" ADD COLUMN "max_follow_difference" integer DEFAULT 300;

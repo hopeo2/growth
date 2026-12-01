@@ -1,3 +1,6 @@
+import Box from "@mui/material/Box";
+import Stack from "@mui/material/Stack";
+import Typography from "@mui/material/Typography";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 
 import { AccountPicker } from "@/components/account-picker";
@@ -5,14 +8,17 @@ import {
 	Badge,
 	Card,
 	CardHeader,
+	DataTable,
 	EmptyState,
 	PageHeader,
+	PageStack,
 	Select,
 } from "@/components/ui";
 import { listAccountsFn } from "@/functions/accounts.functions";
 import { listActivityLogsFn } from "@/functions/logs.functions";
 import { actionText } from "@/lib/i18n";
 import { useI18n } from "@/lib/i18n-react";
+import { useTimeZone } from "@/lib/timezone-react";
 import { formatDateTime } from "@/lib/utils";
 
 const ACTIONS = [
@@ -65,9 +71,10 @@ function LogsPage() {
 	const navigate = useNavigate();
 	const search = Route.useSearch();
 	const { t, lang } = useI18n();
+	const { timeZone } = useTimeZone();
 
 	return (
-		<div className="space-y-6">
+		<PageStack>
 			<PageHeader
 				title={t("nav.logs")}
 				description={t({
@@ -75,32 +82,37 @@ function LogsPage() {
 					en: "Every action the automation workers performed.",
 				})}
 				action={
-					<div className="flex flex-wrap items-center gap-3">
-						<Select
-							value={search.action ?? "all"}
-							onChange={(event) =>
-								navigate({
-									to: "/logs",
-									search: {
-										account: search.account,
-										action:
-											event.target.value === "all"
-												? undefined
-												: (event.target.value as LogAction),
-									},
-								})
-							}
-							className="w-40"
-						>
-							<option value="all">
-								{t({ fa: "همه اقدامات", en: "All actions" })}
-							</option>
-							{ACTIONS.map((action) => (
-								<option key={action} value={action}>
-									{t(actionText(action))}
+					<Stack
+						direction="row"
+						spacing={1.5}
+						sx={{ alignItems: "center", flexWrap: "wrap" }}
+					>
+						<Box sx={{ minWidth: 160 }}>
+							<Select
+								value={search.action ?? "all"}
+								onChange={(event) =>
+									navigate({
+										to: "/logs",
+										search: {
+											account: search.account,
+											action:
+												event.target.value === "all"
+													? undefined
+													: (event.target.value as LogAction),
+										},
+									})
+								}
+							>
+								<option value="all">
+									{t({ fa: "همه اقدامات", en: "All actions" })}
 								</option>
-							))}
-						</Select>
+								{ACTIONS.map((action) => (
+									<option key={action} value={action}>
+										{t(actionText(action))}
+									</option>
+								))}
+							</Select>
+						</Box>
 						<AccountPicker
 							accounts={accounts}
 							value={search.account}
@@ -111,7 +123,7 @@ function LogsPage() {
 								})
 							}
 						/>
-					</div>
+					</Stack>
 				}
 			/>
 
@@ -122,60 +134,67 @@ function LogsPage() {
 						{ count: logs.length },
 					)}
 				/>
-				{logs.length === 0 ? (
-					<EmptyState
-						title={t({
-							fa: "فعالیتی مطابق فیلترها نیست",
-							en: "No matching activity",
-						})}
-						description={t({
-							fa: "یک کار رشد اجرا کنید یا فیلترهای بالا را تغییر دهید.",
-							en: "Run a growth job or adjust the filters above.",
-						})}
-					/>
-				) : (
-					<div className="overflow-x-auto">
-						<table className="w-full text-sm">
-							<thead>
-								<tr className="border-b border-zinc-100 text-start text-xs uppercase text-zinc-400">
-									<th className="px-5 py-3 font-medium">
-										{t({ fa: "زمان", en: "Time" })}
-									</th>
-									<th className="px-5 py-3 font-medium">
-										{t({ fa: "اقدام", en: "Action" })}
-									</th>
-									<th className="px-5 py-3 font-medium">
-										{t({ fa: "هدف", en: "Target" })}
-									</th>
-									<th className="px-5 py-3 font-medium">
-										{t({ fa: "جزئیات", en: "Details" })}
-									</th>
-								</tr>
-							</thead>
-							<tbody className="divide-y divide-zinc-100">
-								{logs.map((log) => (
-									<tr key={log.id}>
-										<td className="whitespace-nowrap px-5 py-2.5 text-zinc-500">
-											{formatDateTime(log.createdAt, lang)}
-										</td>
-										<td className="px-5 py-2.5">
-											<Badge variant={log.action}>
-												{t(actionText(log.action))}
-											</Badge>
-										</td>
-										<td className="px-5 py-2.5 text-zinc-700">
-											{log.target ?? "—"}
-										</td>
-										<td className="px-5 py-2.5 text-zinc-500">
-											{log.message ?? "—"}
-										</td>
-									</tr>
-								))}
-							</tbody>
-						</table>
-					</div>
-				)}
+				<DataTable
+					rows={logs}
+					getRowKey={(log) => log.id}
+					empty={
+						<EmptyState
+							title={t({
+								fa: "فعالیتی مطابق فیلترها نیست",
+								en: "No matching activity",
+							})}
+							description={t({
+								fa: "یک کار رشد اجرا کنید یا فیلترهای بالا را تغییر دهید.",
+								en: "Run a growth job or adjust the filters above.",
+							})}
+						/>
+					}
+					columns={[
+						{
+							key: "time",
+							header: t({ fa: "زمان", en: "Time" }),
+							render: (log) => (
+								<Typography
+									variant="body2"
+									color="text.secondary"
+									sx={{ whiteSpace: "nowrap" }}
+								>
+									{formatDateTime(log.createdAt, lang, timeZone)}
+								</Typography>
+							),
+						},
+						{
+							key: "action",
+							header: t({ fa: "اقدام", en: "Action" }),
+							render: (log) => (
+								<Badge variant={log.action}>{t(actionText(log.action))}</Badge>
+							),
+						},
+						{
+							key: "target",
+							header: t({ fa: "هدف", en: "Target" }),
+							render: (log) => (
+								<Typography variant="body2" dir="auto">
+									{log.target ?? "—"}
+								</Typography>
+							),
+						},
+						{
+							key: "message",
+							header: t({ fa: "جزئیات", en: "Details" }),
+							render: (log) => (
+								<Typography
+									variant="body2"
+									color="text.secondary"
+									sx={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}
+								>
+									{log.message ?? "—"}
+								</Typography>
+							),
+						},
+					]}
+				/>
 			</Card>
-		</div>
+		</PageStack>
 	);
 }

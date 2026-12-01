@@ -63,6 +63,14 @@ def set_automated_followed_pool(
     user = None
 
     try:
+        if not os.path.isfile(pool_name):
+            # First run on a fresh account: no follow has been logged yet, so
+            # the pool file does not exist. Treat it as empty (and create it
+            # for the next run) instead of logging an error that would be
+            # counted as a failed action on an otherwise healthy run.
+            open(pool_name, "a", encoding="utf-8").close()
+            return automatedFollowedPool
+
         with open(pool_name, "r+") as followedPoolFile:
             reader = csv.reader(followedPoolFile)
 
@@ -165,6 +173,7 @@ def unfollow(
     delay_followbackers,
     logger,
     logfolder,
+    should_stop=None,
 ):
     """Unfollows the given amount of users"""
 
@@ -369,6 +378,10 @@ def unfollow(
             index = 0
 
             for person in unfollow_list:
+                if should_stop is not None and should_stop():
+                    logger.info("--> Stopping unfollows as requested")
+                    break
+
                 if unfollow_num >= amount:
                     logger.warning(
                         "--> Total unfollows reached it's amount given {}\n".format(

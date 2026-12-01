@@ -33,7 +33,10 @@
     "check": "biome check"
   },
   "dependencies": {
-    "@tailwindcss/vite": "^4.1.18",
+    "@emotion/react": "^11.14.0",
+    "@emotion/styled": "^11.14.1",
+    "@mui/icons-material": "^9.6.0",
+    "@mui/material": "^9.6.0",
     "@tanstack/react-devtools": "0.10.15",
     "@tanstack/react-router": "1.170.46",
     "@tanstack/react-router-devtools": "1.167.4",
@@ -42,7 +45,6 @@
     "postgres": "^4.1.1",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
-    "tailwindcss": "^4.1.18",
     "zod": "^4.6.7"
   },
   "devDependencies": {

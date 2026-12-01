@@ -20,16 +20,41 @@ const ROLLING_DAY_MS = 24 * 60 * 60 * 1000;
 export interface GrowthPayload {
 	account: { username: string; proxyUrl: string | null };
 	settings: {
+		mode: "hashtag_engagement" | "classic";
 		likeByTags: boolean;
 		followByTags: boolean;
 		interactByUsers: boolean;
 		unfollowEnabled: boolean;
 		watchStories: boolean;
+		hashtagTaskEnabled: boolean;
+		hashtagUnfollowTaskEnabled: boolean;
+		hashtagCommentsTaskEnabled: boolean;
+		hashtagStoriesTaskEnabled: boolean;
+		useBuiltInHashtags: boolean;
+		postsPerHashtag: number;
+		candidatesPerHashtag: number;
+		includeTopPosts: boolean;
+		unfollowAfterDays: number;
+		replyPercentage: number;
+		likeCommentsAccounts: number;
+		likeCommentsPosts: number;
+		likeCommentsPerPost: number;
+		storyAccounts: number;
+		maxLikesHourly: number;
+		maxCommentsHourly: number;
+		maxFollowsHourly: number;
+		maxUnfollowsHourly: number;
+		maxRunMinutes: number;
+		minHoursBetweenRuns: number;
+		chunkSize: number;
+		chunkPauseMin: number;
+		chunkPauseMax: number;
 		interactionsPerRun: number;
 		runsPerDay: number;
 		followPercentage: number;
 		commentPercentage: number;
 		comments: string[];
+		replies: string[];
 		blacklistTags: string[];
 		ignoreUsers: string[];
 		dontIncludeUsers: string[];
@@ -38,6 +63,7 @@ export interface GrowthPayload {
 		maxFollowers: number | null;
 		minFollowing: number | null;
 		maxFollowing: number | null;
+		maxFollowDifference: number | null;
 		maxPostAgeDays: number | null;
 		skipPrivateAccounts: boolean;
 		actionDelayMinSec: number;
@@ -72,16 +98,41 @@ export async function buildGrowthPayload(
 	return {
 		account: { username: account.username, proxyUrl: account.proxyUrl },
 		settings: {
+			mode: settings.mode,
 			likeByTags: settings.likeByTags,
 			followByTags: settings.followByTags,
 			interactByUsers: settings.interactByUsers,
 			unfollowEnabled: settings.unfollowEnabled,
 			watchStories: settings.watchStories,
+			hashtagTaskEnabled: settings.hashtagTaskEnabled,
+			hashtagUnfollowTaskEnabled: settings.hashtagUnfollowTaskEnabled,
+			hashtagCommentsTaskEnabled: settings.hashtagCommentsTaskEnabled,
+			hashtagStoriesTaskEnabled: settings.hashtagStoriesTaskEnabled,
+			useBuiltInHashtags: settings.useBuiltInHashtags,
+			postsPerHashtag: settings.postsPerHashtag,
+			candidatesPerHashtag: settings.candidatesPerHashtag,
+			includeTopPosts: settings.includeTopPosts,
+			unfollowAfterDays: settings.unfollowAfterDays,
+			replyPercentage: settings.replyPercentage,
+			likeCommentsAccounts: settings.likeCommentsAccounts,
+			likeCommentsPosts: settings.likeCommentsPosts,
+			likeCommentsPerPost: settings.likeCommentsPerPost,
+			storyAccounts: settings.storyAccounts,
+			maxLikesHourly: settings.maxLikesHourly,
+			maxCommentsHourly: settings.maxCommentsHourly,
+			maxFollowsHourly: settings.maxFollowsHourly,
+			maxUnfollowsHourly: settings.maxUnfollowsHourly,
+			maxRunMinutes: settings.maxRunMinutes,
+			minHoursBetweenRuns: settings.minHoursBetweenRuns,
+			chunkSize: settings.chunkSize,
+			chunkPauseMin: settings.chunkPauseMin,
+			chunkPauseMax: settings.chunkPauseMax,
 			interactionsPerRun: settings.interactionsPerRun,
 			runsPerDay: settings.runsPerDay,
 			followPercentage: settings.followPercentage,
 			commentPercentage: settings.commentPercentage,
 			comments: settings.comments,
+			replies: settings.replies,
 			blacklistTags: settings.blacklistTags,
 			ignoreUsers: settings.ignoreUsers,
 			dontIncludeUsers: settings.dontIncludeUsers,
@@ -90,6 +141,7 @@ export async function buildGrowthPayload(
 			maxFollowers: settings.maxFollowers,
 			minFollowing: settings.minFollowing,
 			maxFollowing: settings.maxFollowing,
+			maxFollowDifference: settings.maxFollowDifference,
 			maxPostAgeDays: settings.maxPostAgeDays,
 			skipPrivateAccounts: settings.skipPrivateAccounts,
 			actionDelayMinSec: settings.actionDelayMinSec,
@@ -170,19 +222,60 @@ export async function listJobsForUser(
 		.limit(limit);
 }
 
+/** Statuses that still hold the account's worker slot. */
+const ACTIVE_JOB_STATUSES = [
+	"queued",
+	"running",
+	"awaiting_code",
+	"security_check",
+] as const;
+
+export interface AccountJobsPage {
+	jobs: Job[];
+	total: number;
+	page: number;
+	pageSize: number;
+	/** Every active job for the account, independent of the shown page. */
+	activeJobs: Job[];
+}
+
 export async function listJobsForAccount(
 	userId: string,
 	accountId: string,
-	limit = 25,
-): Promise<Job[]> {
+	options: { page?: number; pageSize?: number } = {},
+): Promise<AccountJobsPage> {
 	const db = getDb();
 	await expireStaleCodeJobs();
-	return db
-		.select()
+	const pageSize = Math.min(Math.max(options.pageSize ?? 4, 1), 50);
+	const requestedPage = Math.max(Math.floor(options.page ?? 1), 1);
+	const scope = and(eq(jobs.userId, userId), eq(jobs.accountId, accountId));
+
+	const [countRow] = await db
+		.select({ total: count() })
 		.from(jobs)
-		.where(and(eq(jobs.userId, userId), eq(jobs.accountId, accountId)))
-		.orderBy(desc(jobs.createdAt))
-		.limit(limit);
+		.where(scope);
+	const total = Number(countRow?.total ?? 0);
+	// Keep the page in range when old rows are pruned between polls.
+	const lastPage = Math.max(1, Math.ceil(total / pageSize));
+	const page = Math.min(requestedPage, lastPage);
+
+	const [rows, activeJobs] = await Promise.all([
+		db
+			.select()
+			.from(jobs)
+			.where(scope)
+			.orderBy(desc(jobs.createdAt), desc(jobs.id))
+			.limit(pageSize)
+			.offset((page - 1) * pageSize),
+		db
+			.select()
+			.from(jobs)
+			.where(and(scope, inArray(jobs.status, [...ACTIVE_JOB_STATUSES])))
+			.orderBy(desc(jobs.createdAt), desc(jobs.id))
+			.limit(20),
+	]);
+
+	return { jobs: rows, total, page, pageSize, activeJobs };
 }
 
 export async function cancelJob(userId: string, jobId: string): Promise<void> {
@@ -212,6 +305,42 @@ export async function cancelJob(userId: string, jobId: string): Promise<void> {
 
 	const accountId = canceled[0]?.accountId;
 	if (accountId) await syncAccountVerificationStatus(accountId);
+}
+
+/**
+ * Cancel every active job for an account. Used when the account is paused so
+ * a growth run stops instead of continuing in the background.
+ */
+export async function cancelActiveJobsForAccount(
+	userId: string,
+	accountId: string,
+): Promise<number> {
+	const db = getDb();
+	const canceled = await db
+		.update(jobs)
+		.set({
+			status: "canceled",
+			verificationCode: null,
+			verificationRequestedAt: null,
+			finishedAt: new Date(),
+			updatedAt: new Date(),
+		})
+		.where(
+			and(
+				eq(jobs.userId, userId),
+				eq(jobs.accountId, accountId),
+				inArray(jobs.status, [
+					"queued",
+					"running",
+					"awaiting_code",
+					"security_check",
+				]),
+			),
+		)
+		.returning({ id: jobs.id });
+
+	await syncAccountVerificationStatus(accountId);
+	return canceled.length;
 }
 
 /**
@@ -393,8 +522,19 @@ export async function ensureScheduledJobs(): Promise<number> {
 				settings.workingHoursStart <= settings.workingHoursEnd
 					? settings.workingHoursEnd - settings.workingHoursStart
 					: 24 - settings.workingHoursStart + settings.workingHoursEnd;
-			const spacingMs =
+			let spacingMs =
 				(Math.max(activeWindowHours, 1) * 60 * 60 * 1000) / settings.runsPerDay;
+			// The hashtag engagement script enforces its own cooldown between
+			// runs; never schedule sooner than that in this mode.
+			if (
+				settings.mode === "hashtag_engagement" &&
+				settings.minHoursBetweenRuns > 0
+			) {
+				spacingMs = Math.max(
+					spacingMs,
+					settings.minHoursBetweenRuns * 60 * 60 * 1000,
+				);
+			}
 			if (now.getTime() - lastJob.createdAt.getTime() < spacingMs) continue;
 		}
 

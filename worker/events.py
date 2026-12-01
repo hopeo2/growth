@@ -14,6 +14,15 @@ LIKED_RE = re.compile(r"--> (?P<target>\S+) liked!")
 
 MAX_EVENTS = 2000
 
+# InstaPy logs one of these for every inspected post. They carry no
+# per-action information, but they used to fill the event buffer until real
+# actions were dropped once MAX_EVENTS was reached.
+NOISE_PREFIXES = (
+    "Found media type:",
+    "Links retrieved::",
+    "desired amount:",
+)
+
 
 def classify(message: str) -> tuple[str, str | None]:
     """Return `(action, target)` for a log message."""
@@ -53,10 +62,12 @@ class EventSink:
         api: WorkerApi,
         job_id: str,
         flush_threshold: int = 25,
+        on_event: Any = None,
     ) -> None:
         self._api = api
         self._job_id = job_id
-        self._threshold = flush_threshold
+        self._threshold = max(1, flush_threshold)
+        self._on_event = on_event
         self._buffer: list[dict[str, Any]] = []
         self._sent = 0
         self._dropped = 0
@@ -91,6 +102,11 @@ class EventSink:
                 "detail": detail or {},
             }
         )
+        if self._on_event is not None:
+            try:
+                self._on_event(action, message, target)
+            except Exception:  # noqa: BLE001 - never break automation
+                pass
         if len(self._buffer) >= self._threshold:
             self.flush()
 
@@ -113,9 +129,10 @@ class EventSink:
 class InstaPyLogHandler(logging.Handler):
     """A `logging.Handler` passed to `InstaPy(log_handler=...)`."""
 
-    def __init__(self, sink: EventSink) -> None:
+    def __init__(self, sink: EventSink, on_log: Any = None) -> None:
         super().__init__(level=logging.INFO)
         self._sink = sink
+        self._on_log = on_log
 
     def emit(self, record: logging.LogRecord) -> None:  # noqa: D401
         try:
@@ -133,9 +150,18 @@ class InstaPyLogHandler(logging.Handler):
         if action == "info" and not message.strip():
             return
 
-        self._sink.add(
-            action,
-            message=message,
-            target=target,
-            detail={"level": record.levelname},
-        )
+        # Keep progress callbacks working, but do not store the noisy
+        # per-post inspection lines in the activity log.
+        if not (action == "info" and message.startswith(NOISE_PREFIXES)):
+            self._sink.add(
+                action,
+                message=message,
+                target=target,
+                detail={"level": record.levelname},
+            )
+
+        if self._on_log is not None:
+            try:
+                self._on_log(message)
+            except Exception:  # noqa: BLE001 - never break InstaPy logging
+                pass

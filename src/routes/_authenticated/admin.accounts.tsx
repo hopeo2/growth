@@ -1,3 +1,5 @@
+import Stack from "@mui/material/Stack";
+import Typography from "@mui/material/Typography";
 import { createFileRoute } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 
@@ -7,7 +9,9 @@ import {
 	Button,
 	Card,
 	CardHeader,
+	DataTable,
 	PageHeader,
+	PageStack,
 } from "@/components/ui";
 import {
 	applyAccountActionFn,
@@ -15,6 +19,7 @@ import {
 } from "@/functions/admin.functions";
 import { statusText } from "@/lib/i18n";
 import { useI18n } from "@/lib/i18n-react";
+import { useTimeZone } from "@/lib/timezone-react";
 import { useMutationAction } from "@/lib/use-mutation";
 import { formatDateTime, formatNumber } from "@/lib/utils";
 
@@ -28,9 +33,10 @@ function AdminAccountsPage() {
 	const applyAction = useServerFn(applyAccountActionFn);
 	const { pending, error, run } = useMutationAction();
 	const { t, lang } = useI18n();
+	const { timeZone } = useTimeZone();
 
 	return (
-		<div className="space-y-6">
+		<PageStack>
 			<PageHeader
 				title={t("nav.accounts")}
 				description={t({
@@ -48,121 +54,141 @@ function AdminAccountsPage() {
 						{ count: accounts.length },
 					)}
 				/>
-				<div className="overflow-x-auto">
-					<table className="w-full text-sm">
-						<thead>
-							<tr className="border-b border-zinc-100 text-start text-xs uppercase text-zinc-400">
-								<th className="px-5 py-3 font-medium">
-									{t({ fa: "حساب", en: "Account" })}
-								</th>
-								<th className="px-5 py-3 font-medium">
-									{t({ fa: "مالک", en: "Owner" })}
-								</th>
-								<th className="px-5 py-3 font-medium">
-									{t({ fa: "وضعیت", en: "Status" })}
-								</th>
-								<th className="px-5 py-3 font-medium">
-									{t({ fa: "دنبال‌کننده", en: "Followers" })}
-								</th>
-								<th className="px-5 py-3 font-medium">
-									{t({ fa: "آخرین اجرا", en: "Last run" })}
-								</th>
-								<th className="px-5 py-3 text-end font-medium">
-									{t({ fa: "اقدامات", en: "Actions" })}
-								</th>
-							</tr>
-						</thead>
-						<tbody className="divide-y divide-zinc-100">
-							{accounts.map((account) => (
-								<tr key={account.id}>
-									<td className="px-5 py-3">
-										<p className="font-medium text-zinc-800" dir="ltr">
-											@{account.username}
-										</p>
-										{account.lastError ? (
-											<p className="max-w-xs truncate text-xs text-red-600">
-												{account.lastError}
-											</p>
-										) : null}
-									</td>
-									<td className="px-5 py-3 text-zinc-600">
-										{account.ownerEmail ?? "—"}
-									</td>
-									<td className="px-5 py-3">
-										<Badge variant={account.status}>
-											{t(statusText(account.status))}
-										</Badge>
-									</td>
-									<td className="px-5 py-3 text-zinc-600">
-										{formatNumber(account.followers)}
-									</td>
-									<td className="px-5 py-3 text-zinc-500">
-										{formatDateTime(account.lastRunAt, lang)}
-									</td>
-									<td className="px-5 py-3">
-										<div className="flex flex-wrap justify-end gap-2">
-											{account.status === "paused" ? (
-												<Button
-													size="sm"
-													variant="outline"
-													disabled={pending}
-													onClick={() =>
-														run(() =>
-															applyAction({
-																data: {
-																	accountId: account.id,
-																	action: "activate",
-																},
-															}),
-														)
-													}
-												>
-													{t({ fa: "فعال‌سازی", en: "Activate" })}
-												</Button>
-											) : (
-												<Button
-													size="sm"
-													variant="outline"
-													disabled={pending}
-													onClick={() =>
-														run(() =>
-															applyAction({
-																data: {
-																	accountId: account.id,
-																	action: "pause",
-																},
-															}),
-														)
-													}
-												>
-													{t({ fa: "توقف", en: "Pause" })}
-												</Button>
-											)}
-											<Button
-												size="sm"
-												variant="ghost"
-												disabled={pending}
-												onClick={() =>
-													run(() =>
-														applyAction({
-															data: {
-																accountId: account.id,
-																action: "reset_error",
-															},
-														}),
-													)
-												}
-											>
-												{t({ fa: "پاک‌کردن خطا", en: "Reset error" })}
-											</Button>
-										</div>
-									</td>
-								</tr>
-							))}
-						</tbody>
-					</table>
-				</div>
+				<DataTable
+					rows={accounts}
+					getRowKey={(account) => account.id}
+					columns={[
+						{
+							key: "account",
+							header: t({ fa: "حساب", en: "Account" }),
+							render: (account) => (
+								<Stack spacing={0.5} sx={{ maxWidth: 280 }}>
+									<Typography
+										variant="body2"
+										dir="ltr"
+										sx={{ fontWeight: 600 }}
+									>
+										@{account.username}
+									</Typography>
+									{account.lastError ? (
+										<Typography
+											variant="caption"
+											component="pre"
+											sx={{
+												color: "error.main",
+												whiteSpace: "pre-wrap",
+												wordBreak: "break-word",
+												fontFamily: "monospace",
+											}}
+										>
+											{account.lastError}
+										</Typography>
+									) : null}
+								</Stack>
+							),
+						},
+						{
+							key: "owner",
+							header: t({ fa: "مالک", en: "Owner" }),
+							render: (account) => (
+								<Typography variant="body2" color="text.secondary">
+									{account.ownerEmail ?? "—"}
+								</Typography>
+							),
+						},
+						{
+							key: "status",
+							header: t({ fa: "وضعیت", en: "Status" }),
+							render: (account) => (
+								<Badge variant={account.status}>
+									{t(statusText(account.status))}
+								</Badge>
+							),
+						},
+						{
+							key: "followers",
+							header: t({ fa: "دنبال‌کننده", en: "Followers" }),
+							render: (account) => formatNumber(account.followers),
+						},
+						{
+							key: "lastRun",
+							header: t({ fa: "آخرین اجرا", en: "Last run" }),
+							render: (account) => (
+								<Typography variant="body2" color="text.secondary">
+									{formatDateTime(account.lastRunAt, lang, timeZone)}
+								</Typography>
+							),
+						},
+						{
+							key: "actions",
+							header: t({ fa: "اقدامات", en: "Actions" }),
+							align: "right",
+							render: (account) => (
+								<Stack
+									direction="row"
+									spacing={1}
+									sx={{ justifyContent: "flex-end", flexWrap: "wrap" }}
+								>
+									{account.status === "paused" ? (
+										<Button
+											size="sm"
+											variant="outline"
+											disabled={pending}
+											onClick={() =>
+												run(() =>
+													applyAction({
+														data: {
+															accountId: account.id,
+															action: "activate",
+														},
+													}),
+												)
+											}
+										>
+											{t({ fa: "فعال‌سازی", en: "Activate" })}
+										</Button>
+									) : (
+										<Button
+											size="sm"
+											variant="outline"
+											disabled={pending}
+											onClick={() =>
+												run(() =>
+													applyAction({
+														data: {
+															accountId: account.id,
+															action: "pause",
+														},
+													}),
+												)
+											}
+										>
+											{t({ fa: "توقف", en: "Pause" })}
+										</Button>
+									)}
+									<Button
+										size="sm"
+										variant="ghost"
+										disabled={pending}
+										onClick={() =>
+											run(() =>
+												applyAction({
+													data: {
+														accountId: account.id,
+														action: "reset_error",
+													},
+												}),
+											)
+										}
+									>
+										{t({ fa: "پاک‌کردن خطا", en: "Reset error" })}
+									</Button>
+								</Stack>
+							),
+						},
+					]}
+				/>
 			</Card>
-		</div>
+		</PageStack>
 	);
 }

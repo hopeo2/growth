@@ -14,6 +14,10 @@ const publicColumns = {
 	followers: instagramAccounts.followers,
 	following: instagramAccounts.following,
 	posts: instagramAccounts.posts,
+	fullName: instagramAccounts.fullName,
+	bio: instagramAccounts.bio,
+	profilePicUrl: instagramAccounts.profilePicUrl,
+	profileSyncedAt: instagramAccounts.profileSyncedAt,
 	lastLoginAt: instagramAccounts.lastLoginAt,
 	lastRunAt: instagramAccounts.lastRunAt,
 	lastError: instagramAccounts.lastError,
@@ -29,6 +33,10 @@ export interface AccountSummary {
 	followers: number;
 	following: number;
 	posts: number;
+	fullName: string | null;
+	bio: string | null;
+	profilePicUrl: string | null;
+	profileSyncedAt: Date | null;
 	lastLoginAt: Date | null;
 	lastRunAt: Date | null;
 	lastError: string | null;
@@ -115,10 +123,16 @@ export async function createAccount(
 
 	await db.insert(growthSettings).values({
 		accountId: account.id,
+		mode: "hashtag_engagement",
 		likesPerDay: service.defaultLikesPerDay,
 		followsPerDay: service.defaultFollowsPerDay,
 		unfollowsPerDay: service.defaultUnfollowsPerDay,
 		commentsPerDay: service.defaultCommentsPerDay,
+		// Match the conservative defaults of hashtag_engagement.py.
+		followPercentage: 80,
+		commentPercentage: 50,
+		maxFollowDifference: 5000,
+		maxPostAgeDays: 7,
 	});
 
 	// Ask the worker to verify the credentials straight away.

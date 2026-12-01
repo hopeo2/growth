@@ -1,3 +1,8 @@
+import Box from "@mui/material/Box";
+import Card from "@mui/material/Card";
+import CardContent from "@mui/material/CardContent";
+import Stack from "@mui/material/Stack";
+import Typography from "@mui/material/Typography";
 import {
 	createFileRoute,
 	Link,
@@ -9,15 +14,16 @@ import { type FormEvent, useState } from "react";
 import { Alert, Button, Field, Input } from "@/components/ui";
 import { signInFn } from "@/lib/auth.functions";
 import { LanguageToggle, useI18n } from "@/lib/i18n-react";
+import { ThemeModeToggle } from "@/lib/theme-mode-react";
 import { errorMessage } from "@/lib/utils";
 
-function sanitizeRedirect(value: unknown): string {
+function sanitizeRedirect(value: unknown): string | undefined {
 	if (
 		typeof value !== "string" ||
 		!value.startsWith("/") ||
 		value.startsWith("//")
 	) {
-		return "/dashboard";
+		return undefined;
 	}
 	return value;
 }
@@ -60,66 +66,123 @@ function LoginPage() {
 	}
 
 	return (
-		<div className="relative flex min-h-screen items-center justify-center px-4">
-			<div className="absolute end-4 top-4">
-				<LanguageToggle />
-			</div>
-			<div className="w-full max-w-sm">
-				<Link to="/" className="mb-6 flex items-center justify-center gap-2">
-					<span className="flex size-8 items-center justify-center rounded-lg bg-indigo-600 text-sm font-bold text-white">
-						G
-					</span>
-					<span className="text-lg font-semibold">Growly</span>
+		<Box
+			sx={(theme) => ({
+				position: "relative",
+				minHeight: "100vh",
+				display: "grid",
+				placeItems: "center",
+				px: 2,
+				py: 6,
+				background:
+					theme.palette.mode === "dark"
+						? "linear-gradient(180deg, #15151f 0%, #0b0b12 100%)"
+						: "linear-gradient(180deg, #ffffff 0%, #f6f6fb 100%)",
+			})}
+		>
+			<Box
+				sx={{ position: "absolute", insetBlockStart: 16, insetInlineEnd: 16 }}
+			>
+				<Stack direction="row" spacing={1}>
+					<LanguageToggle />
+					<ThemeModeToggle />
+				</Stack>
+			</Box>
+			<Box sx={{ width: "100%", maxWidth: 380 }}>
+				<Link
+					to="/"
+					style={{
+						textDecoration: "none",
+						display: "flex",
+						justifyContent: "center",
+						marginBottom: 24,
+					}}
+				>
+					<Stack direction="row" spacing={1.25} sx={{ alignItems: "center" }}>
+						<Box
+							sx={{
+								width: 34,
+								height: 34,
+								borderRadius: 2,
+								display: "grid",
+								placeItems: "center",
+								background: "linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)",
+								color: "white",
+								fontWeight: 800,
+								fontSize: 13,
+							}}
+						>
+							G
+						</Box>
+						<Typography variant="h6" component="span" color="text.primary">
+							Growly
+						</Typography>
+					</Stack>
 				</Link>
 
-				<div className="rounded-xl border border-zinc-200 bg-white p-6 shadow-sm">
-					<h1 className="text-lg font-semibold">
-						{t({ fa: "خوش آمدید", en: "Welcome back" })}
-					</h1>
-					<p className="mt-1 text-sm text-zinc-500">
-						{t({
-							fa: "برای مدیریت حساب‌های اینستاگرام وارد شوید.",
-							en: "Log in to manage your Instagram accounts.",
-						})}
-					</p>
+				<Card>
+					<CardContent sx={{ p: 3 }}>
+						<Typography variant="h6">
+							{t({ fa: "خوش آمدید", en: "Welcome back" })}
+						</Typography>
+						<Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+							{t({
+								fa: "برای مدیریت حساب‌های اینستاگرام وارد شوید.",
+								en: "Log in to manage your Instagram accounts.",
+							})}
+						</Typography>
 
-					<form onSubmit={handleSubmit} className="mt-5 space-y-4">
-						{error ? <Alert>{error}</Alert> : null}
-						<Field label={t({ fa: "ایمیل", en: "Email" })}>
-							<Input
-								type="email"
-								required
-								autoComplete="email"
-								dir="ltr"
-								value={email}
-								onChange={(event) => setEmail(event.target.value)}
-								placeholder="you@example.com"
-							/>
-						</Field>
-						<Field label={t({ fa: "رمز عبور", en: "Password" })}>
-							<Input
-								type="password"
-								required
-								autoComplete="current-password"
-								dir="ltr"
-								value={password}
-								onChange={(event) => setPassword(event.target.value)}
-								placeholder="••••••••"
-							/>
-						</Field>
-						<Button type="submit" loading={loading} className="w-full">
-							{t({ fa: "ورود", en: "Log in" })}
-						</Button>
-					</form>
+						<form onSubmit={handleSubmit}>
+							<Stack spacing={2} sx={{ mt: 2.5 }}>
+								{error ? <Alert>{error}</Alert> : null}
+								<Field label={t({ fa: "ایمیل", en: "Email" })}>
+									<Input
+										type="email"
+										required
+										autoComplete="email"
+										dir="ltr"
+										value={email}
+										onChange={(event) => setEmail(event.target.value)}
+										placeholder="you@example.com"
+									/>
+								</Field>
+								<Field label={t({ fa: "رمز عبور", en: "Password" })}>
+									<Input
+										type="password"
+										required
+										autoComplete="current-password"
+										dir="ltr"
+										value={password}
+										onChange={(event) => setPassword(event.target.value)}
+										placeholder="••••••••"
+									/>
+								</Field>
+								<Button type="submit" loading={loading} sx={{ width: "100%" }}>
+									{t({ fa: "ورود", en: "Log in" })}
+								</Button>
+							</Stack>
+						</form>
 
-					<p className="mt-5 text-center text-sm text-zinc-500">
-						{t({ fa: "حساب ندارید؟", en: "No account yet?" })}{" "}
-						<Link to="/signup" className="font-medium text-indigo-600">
-							{t({ fa: "ثبت‌نام", en: "Sign up" })}
-						</Link>
-					</p>
-				</div>
-			</div>
-		</div>
+						<Typography
+							variant="body2"
+							color="text.secondary"
+							sx={{ mt: 2.5, textAlign: "center" }}
+						>
+							{t({ fa: "حساب ندارید؟", en: "No account yet?" })}{" "}
+							<Link
+								to="/signup"
+								style={{
+									color: "#4f46e5",
+									fontWeight: 600,
+									textDecoration: "none",
+								}}
+							>
+								{t({ fa: "ثبت‌نام", en: "Sign up" })}
+							</Link>
+						</Typography>
+					</CardContent>
+				</Card>
+			</Box>
+		</Box>
 	);
 }

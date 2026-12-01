@@ -1,5 +1,10 @@
+import CheckCircleRoundedIcon from "@mui/icons-material/CheckCircleRounded";
+import CircularProgress from "@mui/material/CircularProgress";
+import Stack from "@mui/material/Stack";
+import Typography from "@mui/material/Typography";
 import { useServerFn } from "@tanstack/react-start";
 
+import { JobProgress } from "@/components/loading";
 import {
 	Alert,
 	Badge,
@@ -11,6 +16,7 @@ import {
 import { enqueueJobFn } from "@/functions/jobs.functions";
 import { statusText } from "@/lib/i18n";
 import { useI18n } from "@/lib/i18n-react";
+import { useNow } from "@/lib/now-react";
 import { useMutationAction } from "@/lib/use-mutation";
 import { relativeTime } from "@/lib/utils";
 
@@ -24,9 +30,8 @@ const BUSY_STATUSES = new Set([
 /**
  * A single, obvious place to sign an Instagram account in.
  *
- * Adding an account already queues a login check, but users often cannot tell
- * whether the login worked or what to do next. This card states the current
- * situation and always offers a "Login to account" button.
+ * Once the account has a verified session, the login action and the
+ * verification-code hint disappear: there is nothing left to do here.
  */
 export function LoginStatusCard({
 	accountId,
@@ -34,27 +39,34 @@ export function LoginStatusCard({
 	lastLoginAt,
 	lastError,
 	activeJobStatus,
+	activeJobProgress = 0,
 }: {
 	accountId: string;
 	status: string;
 	lastLoginAt: Date | string | null;
 	lastError: string | null;
 	activeJobStatus: string | null;
+	activeJobProgress?: number;
 }) {
 	const enqueue = useServerFn(enqueueJobFn);
 	const { pending, error, run } = useMutationAction();
 	const { t, lang } = useI18n();
+	const now = useNow();
 
+	const loggedIn =
+		Boolean(lastLoginAt) &&
+		status !== "error" &&
+		status !== "pending" &&
+		status !== "verification_required";
 	const busy = activeJobStatus ? BUSY_STATUSES.has(activeJobStatus) : false;
 	const waitingForUser =
 		activeJobStatus === "awaiting_code" || activeJobStatus === "security_check";
 
-	const tone =
-		status === "active"
-			? "success"
-			: status === "error" || status === "suspended"
-				? "error"
-				: "warning";
+	const tone = loggedIn
+		? "success"
+		: status === "error" || status === "suspended"
+			? "error"
+			: "warning";
 
 	const message = (() => {
 		if (activeJobStatus === "awaiting_code") {
@@ -71,18 +83,18 @@ export function LoginStatusCard({
 		}
 		if (activeJobStatus === "queued" || activeJobStatus === "running") {
 			return t({
-				fa: "ورود به حساب در حال انجام است. چند لحظه صبر کنید.",
-				en: "The account is signing in. This can take a minute.",
+				fa: "ورود به حساب در حال انجام است. این مرحله اکنون بسیار سریع‌تر از قبل انجام می‌شود.",
+				en: "The account is signing in. This is now much faster than before.",
 			});
 		}
-		if (status === "active") {
+		if (loggedIn) {
 			return lastLoginAt
 				? t(
 						{
 							fa: "ورود تأیید شده است. آخرین ورود {when}.",
 							en: "Login verified. Last signed in {when}.",
 						},
-						{ when: relativeTime(lastLoginAt, lang) },
+						{ when: relativeTime(lastLoginAt, lang, now) },
 					)
 				: t({
 						fa: "حساب فعال است.",
@@ -125,36 +137,79 @@ export function LoginStatusCard({
 				})}
 				action={<Badge variant={status}>{t(statusText(status))}</Badge>}
 			/>
-			<CardBody className="space-y-3">
-				<Alert tone={tone}>{message}</Alert>
-				{error ? <Alert>{error}</Alert> : null}
-				<div className="flex flex-wrap items-center gap-3">
-					<Button
-						loading={pending}
-						disabled={busy}
-						onClick={() =>
-							run(() => enqueue({ data: { accountId, type: "login_check" } }))
-						}
-					>
-						{busy
-							? t({ fa: "ورود در حال اجراست…", en: "Login in progress…" })
-							: t({ fa: "ورود به حساب", en: "Login to account" })}
-					</Button>
-					<p className="text-xs text-zinc-500">
-						{t({
-							fa: "اگر اینستاگرام کد تأیید بخواهد، همین‌جا از شما خواسته می‌شود.",
-							en: "If Instagram asks for a verification code, you will be prompted right here.",
-						})}
-					</p>
-				</div>
-				{waitingForUser ? (
-					<p className="text-xs text-amber-700">
-						{t({
-							fa: "برای ادامه، به کارت پایین صفحه بروید.",
-							en: "Scroll to the card below to continue.",
-						})}
-					</p>
-				) : null}
+			<CardBody>
+				<Stack spacing={2}>
+					<Alert tone={tone}>{message}</Alert>
+					{error ? <Alert>{error}</Alert> : null}
+
+					{busy ? (
+						<Stack spacing={1.25}>
+							<Stack
+								direction="row"
+								spacing={1.25}
+								sx={{ alignItems: "center" }}
+							>
+								<CircularProgress size={18} thickness={5} />
+								<Typography variant="body2" color="text.secondary">
+									{t({
+										fa: "ورکر در حال کار روی این حساب است…",
+										en: "The worker is working on this account…",
+									})}
+								</Typography>
+							</Stack>
+							<JobProgress
+								progress={activeJobProgress}
+								status={activeJobStatus}
+							/>
+						</Stack>
+					) : null}
+
+					{loggedIn ? (
+						<Stack direction="row" spacing={1.25} sx={{ alignItems: "center" }}>
+							<CheckCircleRoundedIcon color="success" fontSize="small" />
+							<Typography variant="body2" color="text.secondary">
+								{t({
+									fa: "این حساب وارد شده است؛ نیازی به ورود دوباره نیست.",
+									en: "This account is signed in; no login action is needed.",
+								})}
+							</Typography>
+						</Stack>
+					) : (
+						<Stack spacing={1.25}>
+							<Button
+								loading={pending}
+								disabled={busy}
+								onClick={() =>
+									run(() =>
+										enqueue({ data: { accountId, type: "login_check" } }),
+									)
+								}
+								sx={{ alignSelf: "flex-start" }}
+							>
+								{busy
+									? t({ fa: "ورود در حال اجراست…", en: "Login in progress…" })
+									: t({ fa: "ورود به حساب", en: "Login to account" })}
+							</Button>
+							{!waitingForUser ? (
+								<Typography variant="caption" color="text.secondary">
+									{t({
+										fa: "اگر اینستاگرام کد تأیید بخواهد، همین‌جا از شما خواسته می‌شود.",
+										en: "If Instagram asks for a verification code, you will be prompted right here.",
+									})}
+								</Typography>
+							) : null}
+						</Stack>
+					)}
+
+					{waitingForUser ? (
+						<Typography variant="caption" color="warning.main">
+							{t({
+								fa: "برای ادامه، به کارت پایین صفحه بروید.",
+								en: "Scroll to the card below to continue.",
+							})}
+						</Typography>
+					) : null}
+				</Stack>
 			</CardBody>
 		</Card>
 	);

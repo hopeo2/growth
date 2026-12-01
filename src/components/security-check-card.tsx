@@ -1,3 +1,5 @@
+import Stack from "@mui/material/Stack";
+import Typography from "@mui/material/Typography";
 import { useServerFn } from "@tanstack/react-start";
 
 import { Alert, Button, Card, CardBody, CardHeader } from "@/components/ui";
@@ -43,36 +45,38 @@ export function SecurityCheckCard({
 					en: "The worker stopped because Instagram needs a human here.",
 				})}
 			/>
-			<CardBody className="space-y-3">
-				<Alert tone="warning">
-					{message ??
-						t({
-							fa: "اینستاگرام یک بررسی امنیتی نشان داده که ورکر نمی‌تواند آن را حل کند.",
-							en: "Instagram is showing a security check that the worker cannot solve.",
-						})}
-				</Alert>
-				{error ? <Alert>{error}</Alert> : null}
-				<p className="text-sm text-zinc-600">
-					{t({
-						fa: "این معمولاً به‌خاطر شبکه پرچم‌گذاری‌شده رخ می‌دهد. یک پروکسی مسکونی در پایین اضافه کنید و دوباره بررسی ورود را اجرا کنید. یک بار ورود به اینستاگرام از یک مرورگر عادی هم می‌تواند این چالش را برای این حساب برطرف کند.",
-						en: "This is usually triggered by a flagged network. Add a residential proxy below, then run the login check again. Signing in to Instagram once from a normal browser can also clear the challenge for this account.",
-					})}
-				</p>
-				<div className="flex flex-wrap gap-2">
-					<Button loading={pending} onClick={retry}>
+			<CardBody>
+				<Stack spacing={2}>
+					<Alert tone="warning">
+						{message ??
+							t({
+								fa: "اینستاگرام یک بررسی امنیتی نشان داده که ورکر نمی‌تواند آن را حل کند.",
+								en: "Instagram is showing a security check that the worker cannot solve.",
+							})}
+					</Alert>
+					{error ? <Alert>{error}</Alert> : null}
+					<Typography variant="body2" color="text.secondary">
 						{t({
-							fa: "اجرای دوباره بررسی ورود",
-							en: "Run login check again",
+							fa: "این معمولاً به‌خاطر شبکه پرچم‌گذاری‌شده رخ می‌دهد. یک پروکسی مسکونی در پایین اضافه کنید و دوباره بررسی ورود را اجرا کنید. یک بار ورود به اینستاگرام از یک مرورگر عادی هم می‌تواند این چالش را برای این حساب برطرف کند.",
+							en: "This is usually triggered by a flagged network. Add a residential proxy below, then run the login check again. Signing in to Instagram once from a normal browser can also clear the challenge for this account.",
 						})}
-					</Button>
-					<Button
-						variant="outline"
-						loading={pending}
-						onClick={() => run(() => cancelJob({ data: { jobId } }))}
-					>
-						{t({ fa: "لغو این کار", en: "Cancel this job" })}
-					</Button>
-				</div>
+					</Typography>
+					<Stack direction="row" spacing={1} sx={{ flexWrap: "wrap" }}>
+						<Button loading={pending} onClick={retry}>
+							{t({
+								fa: "اجرای دوباره بررسی ورود",
+								en: "Run login check again",
+							})}
+						</Button>
+						<Button
+							variant="outline"
+							loading={pending}
+							onClick={() => run(() => cancelJob({ data: { jobId } }))}
+						>
+							{t({ fa: "لغو این کار", en: "Cancel this job" })}
+						</Button>
+					</Stack>
+				</Stack>
 			</CardBody>
 		</Card>
 	);

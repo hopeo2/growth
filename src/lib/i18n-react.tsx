@@ -1,3 +1,5 @@
+import TranslateRoundedIcon from "@mui/icons-material/TranslateRounded";
+import Button from "@mui/material/Button";
 import {
 	createContext,
 	type ReactNode,
@@ -86,17 +88,19 @@ export function useI18n(): I18nValue {
 export function LanguageToggle({ className }: { className?: string }) {
 	const { lang, toggleLang, t } = useI18n();
 	return (
-		<button
+		<Button
 			type="button"
 			onClick={toggleLang}
 			aria-label={t({ fa: "تغییر زبان", en: "Change language" })}
 			title={t({ fa: "تغییر زبان", en: "Change language" })}
-			className={
-				className ??
-				"rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-700 transition hover:bg-zinc-50"
-			}
+			className={className}
+			size="small"
+			variant="outlined"
+			color="secondary"
+			startIcon={<TranslateRoundedIcon fontSize="small" />}
+			sx={{ whiteSpace: "nowrap" }}
 		>
 			{lang === "fa" ? "English" : "فارسی"}
-		</button>
+		</Button>
 	);
 }

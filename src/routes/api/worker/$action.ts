@@ -49,6 +49,13 @@ function asNumber(value: unknown): number | undefined {
 	return undefined;
 }
 
+function asText(value: unknown, limit: number): string | null {
+	if (typeof value !== "string") return null;
+	const cleaned = value.trim();
+	if (!cleaned) return null;
+	return cleaned.slice(0, limit);
+}
+
 function sanitizeStats(raw: unknown) {
 	const source = (raw ?? {}) as Record<string, unknown>;
 	return {
@@ -188,6 +195,16 @@ export const Route = createFileRoute("/api/worker/$action")({
 						return Response.json({ ok: true });
 					}
 
+					// Lets a running worker notice that the user canceled the
+					// job, so it can ask InstaPy to stop at the next safe point.
+					case "status": {
+						const jobId = typeof body.jobId === "string" ? body.jobId : "";
+						if (!jobId) return badRequest("jobId is required");
+						const job = await jobsService.getJobById(jobId);
+						if (!job) return badRequest("Unknown job");
+						return Response.json({ status: job.status });
+					}
+
 					case "events": {
 						const jobId = typeof body.jobId === "string" ? body.jobId : "";
 						if (!jobId) return badRequest("jobId is required");
@@ -236,6 +253,10 @@ export const Route = createFileRoute("/api/worker/$action")({
 							followers: asNumber(rawReport.followers),
 							following: asNumber(rawReport.following),
 							posts: asNumber(rawReport.posts),
+							profileFetched: rawReport.profileFetched === true,
+							fullName: asText(rawReport.fullName, 200),
+							bio: asText(rawReport.bio, 2000),
+							profilePicUrl: asText(rawReport.profilePicUrl, 2000),
 							result:
 								rawReport.result && typeof rawReport.result === "object"
 									? (rawReport.result as JsonObject)

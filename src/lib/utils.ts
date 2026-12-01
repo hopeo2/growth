@@ -1,4 +1,5 @@
 import { type Lang, localeFor } from "@/lib/i18n";
+import { DEFAULT_TIMEZONE } from "@/lib/timezone";
 
 export function cn(
 	...classes: Array<string | false | null | undefined>
@@ -30,10 +31,12 @@ function toDate(value: Date | string | null | undefined): Date | null {
 export function formatDateTime(
 	value: Date | string | null | undefined,
 	lang: Lang = "en",
+	timeZone: string = DEFAULT_TIMEZONE,
 ): string {
 	const date = toDate(value);
 	if (!date) return "—";
 	return date.toLocaleString(localeFor(lang), {
+		timeZone,
 		year: "numeric",
 		month: "short",
 		day: "2-digit",
@@ -45,10 +48,12 @@ export function formatDateTime(
 export function formatDay(
 	value: Date | string | null | undefined,
 	lang: Lang = "en",
+	timeZone: string = DEFAULT_TIMEZONE,
 ): string {
 	const date = toDate(value);
 	if (!date) return "—";
 	return date.toLocaleDateString(localeFor(lang), {
+		timeZone,
 		month: "short",
 		day: "2-digit",
 	});
@@ -56,11 +61,12 @@ export function formatDay(
 
 export function relativeTime(
 	value: Date | string | null | undefined,
-	lang: Lang = "en",
+	lang: Lang,
+	now: number,
 ): string {
 	const date = toDate(value);
 	if (!date) return lang === "fa" ? "هرگز" : "never";
-	const diffSeconds = Math.round((date.getTime() - Date.now()) / 1000);
+	const diffSeconds = Math.round((date.getTime() - now) / 1000);
 	const formatter = new Intl.RelativeTimeFormat(lang === "fa" ? "fa" : "en", {
 		numeric: "auto",
 	});

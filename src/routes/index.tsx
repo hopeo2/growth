@@ -1,12 +1,22 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import Card from "@mui/material/Card";
+import CardContent from "@mui/material/CardContent";
+import Container from "@mui/material/Container";
+import Divider from "@mui/material/Divider";
+import Stack from "@mui/material/Stack";
+import Typography from "@mui/material/Typography";
+import { createFileRoute, useRouter } from "@tanstack/react-router";
 
 import { LanguageToggle, useI18n } from "@/lib/i18n-react";
+import { ThemeModeToggle } from "@/lib/theme-mode-react";
 
 export const Route = createFileRoute("/")({ component: LandingPage });
 
 function LandingPage() {
 	const { session } = Route.useRouteContext();
 	const { t } = useI18n();
+	const router = useRouter();
 
 	const features = [
 		{
@@ -54,180 +64,359 @@ function LandingPage() {
 		}),
 	];
 
-	return (
-		<div className="min-h-screen bg-gradient-to-b from-white to-zinc-50">
-			<header className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-6 py-5">
-				<div className="flex items-center gap-2">
-					<span className="flex size-8 items-center justify-center rounded-lg bg-indigo-600 text-sm font-bold text-white">
-						G
-					</span>
-					<span className="text-lg font-semibold">Growly</span>
-				</div>
-				<nav className="flex items-center gap-3 text-sm">
-					{session ? (
-						<Link
-							to="/dashboard"
-							className="rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-500"
-						>
-							{t({ fa: "باز کردن داشبورد", en: "Open dashboard" })}
-						</Link>
-					) : (
-						<>
-							<Link
-								to="/login"
-								className="rounded-lg px-4 py-2 font-medium text-zinc-700 hover:bg-zinc-100"
-							>
-								{t({ fa: "ورود", en: "Log in" })}
-							</Link>
-							<Link
-								to="/signup"
-								className="rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-500"
-							>
-								{t({ fa: "شروع کنید", en: "Get started" })}
-							</Link>
-						</>
-					)}
-					<LanguageToggle />
-				</nav>
-			</header>
+	const go = (to: "/login" | "/signup" | "/dashboard") =>
+		router.navigate({ to });
 
-			<main className="mx-auto max-w-6xl px-6 pb-20">
-				<section className="grid items-center gap-10 py-16 lg:grid-cols-2">
-					<div>
-						<span className="inline-flex items-center rounded-full bg-indigo-50 px-3 py-1 text-xs font-medium text-indigo-700 ring-1 ring-indigo-600/20 ring-inset">
+	return (
+		<Box
+			sx={(theme) => ({
+				minHeight: "100vh",
+				background:
+					theme.palette.mode === "dark"
+						? "linear-gradient(180deg, #15151f 0%, #0b0b12 100%)"
+						: "linear-gradient(180deg, #ffffff 0%, #f6f6fb 100%)",
+			})}
+		>
+			<Container maxWidth="lg">
+				<Stack
+					direction="row"
+					spacing={2}
+					sx={{
+						alignItems: "center",
+						justifyContent: "space-between",
+						py: 2.5,
+					}}
+				>
+					<Stack direction="row" spacing={1.25} sx={{ alignItems: "center" }}>
+						<Box
+							sx={{
+								width: 36,
+								height: 36,
+								borderRadius: 2,
+								display: "grid",
+								placeItems: "center",
+								background: "linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)",
+								color: "white",
+								fontWeight: 800,
+								fontSize: 14,
+							}}
+						>
+							G
+						</Box>
+						<Typography variant="h6" component="span">
+							Growly
+						</Typography>
+					</Stack>
+					<Stack
+						direction="row"
+						spacing={1}
+						sx={{ alignItems: "center", flexWrap: "wrap" }}
+					>
+						{session ? (
+							<Button onClick={() => go("/dashboard")}>
+								{t({ fa: "باز کردن داشبورد", en: "Open dashboard" })}
+							</Button>
+						) : (
+							<>
+								<Button
+									variant="text"
+									color="secondary"
+									onClick={() => go("/login")}
+								>
+									{t({ fa: "ورود", en: "Log in" })}
+								</Button>
+								<Button onClick={() => go("/signup")}>
+									{t({ fa: "شروع کنید", en: "Get started" })}
+								</Button>
+							</>
+						)}
+						<LanguageToggle />
+						<ThemeModeToggle />
+					</Stack>
+				</Stack>
+			</Container>
+
+			<Container maxWidth="lg" sx={{ pb: 10 }}>
+				<Box
+					sx={{
+						display: "grid",
+						gap: 6,
+						alignItems: "center",
+						gridTemplateColumns: { xs: "1fr", lg: "1fr 1fr" },
+						py: { xs: 6, lg: 10 },
+					}}
+				>
+					<Box>
+						<Box
+							component="span"
+							sx={(theme) => ({
+								display: "inline-flex",
+								alignItems: "center",
+								borderRadius: 999,
+								bgcolor:
+									theme.palette.mode === "dark"
+										? "rgba(129, 140, 248, 0.16)"
+										: "#eef2ff",
+								color: theme.palette.mode === "dark" ? "#a5b4fc" : "#4338ca",
+								px: 1.5,
+								py: 0.5,
+								fontSize: 12,
+								fontWeight: 600,
+								border: 1,
+								borderColor:
+									theme.palette.mode === "dark"
+										? "rgba(129, 140, 248, 0.3)"
+										: "rgba(79,70,229,0.22)",
+							})}
+						>
 							{t({ fa: "مبتنی بر InstaPy", en: "Powered by InstaPy" })}
-						</span>
-						<h1 className="mt-5 text-4xl font-bold tracking-tight text-zinc-900 sm:text-5xl">
+						</Box>
+						<Typography
+							variant="h2"
+							component="h1"
+							sx={{ mt: 2.5, fontSize: { xs: 34, sm: 46 }, lineHeight: 1.15 }}
+						>
 							{t({
 								fa: "حساب‌های اینستاگرام را خودکار رشد دهید",
 								en: "Grow Instagram accounts on autopilot",
 							})}
-						</h1>
-						<p className="mt-5 max-w-xl text-lg text-zinc-600">
+						</Typography>
+						<Typography
+							variant="body1"
+							color="text.secondary"
+							sx={{ mt: 2.5, maxWidth: 560, fontSize: 17, lineHeight: 1.8 }}
+						>
 							{t({
 								fa: "یک پنل کنترل چندکاربره برای InstaPy: کاربران حساب‌ها و تنظیمات رشد را مدیریت می‌کنند، مدیران پلتفرم را اداره می‌کنند و یک گروه ورکر خودکارسازی را اجرا می‌کند.",
 								en: "A multi-tenant control panel for InstaPy: users manage accounts and growth settings, admins run the platform, and a worker fleet executes the automation.",
 							})}
-						</p>
-						<div className="mt-8 flex flex-wrap gap-3">
-							<Link
-								to={session ? "/dashboard" : "/signup"}
-								className="rounded-lg bg-indigo-600 px-5 py-2.5 font-medium text-white hover:bg-indigo-500"
+						</Typography>
+						<Stack
+							direction="row"
+							spacing={1.5}
+							sx={{ mt: 4, flexWrap: "wrap" }}
+						>
+							<Button
+								size="large"
+								onClick={() => go(session ? "/dashboard" : "/signup")}
 							>
 								{session
 									? t({ fa: "رفتن به داشبورد", en: "Go to dashboard" })
 									: t({ fa: "ساخت حساب", en: "Create an account" })}
-							</Link>
-							<Link
-								to="/login"
-								className="rounded-lg border border-zinc-300 px-5 py-2.5 font-medium text-zinc-700 hover:bg-zinc-50"
+							</Button>
+							<Button
+								size="large"
+								variant="outlined"
+								color="secondary"
+								onClick={() => go("/login")}
 							>
 								{t({ fa: "ورود", en: "Log in" })}
-							</Link>
-						</div>
-					</div>
+							</Button>
+						</Stack>
+					</Box>
 
-					<div className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm">
-						<div className="flex items-center justify-between border-b border-zinc-100 pb-4">
-							<div>
-								<p className="text-xs font-medium text-zinc-500 uppercase">
-									{t({
-										fa: "تعاملات این هفته",
-										en: "Interactions this week",
+					<Card sx={{ p: 0.5 }}>
+						<CardContent>
+							<Stack
+								direction="row"
+								sx={{
+									alignItems: "flex-start",
+									justifyContent: "space-between",
+									pb: 2,
+									borderBottom: 1,
+									borderColor: "divider",
+								}}
+							>
+								<Box>
+									<Typography
+										variant="caption"
+										color="text.secondary"
+										sx={{ fontWeight: 700, textTransform: "uppercase" }}
+									>
+										{t({
+											fa: "تعاملات این هفته",
+											en: "Interactions this week",
+										})}
+									</Typography>
+									<Typography variant="h4" sx={{ mt: 0.5 }}>
+										1,284
+									</Typography>
+								</Box>
+								<Box
+									sx={(theme) => ({
+										borderRadius: 2,
+										bgcolor:
+											theme.palette.mode === "dark"
+												? "rgba(52, 211, 153, 0.16)"
+												: "#ecfdf5",
+										color:
+											theme.palette.mode === "dark" ? "#6ee7b7" : "#047857",
+										px: 1.25,
+										py: 0.5,
+										fontSize: 12,
+										fontWeight: 700,
 									})}
-								</p>
-								<p className="mt-1 text-3xl font-semibold text-zinc-900">
-									1,284
-								</p>
-							</div>
-							<span className="rounded-lg bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700">
-								+18%
-							</span>
-						</div>
-						<div className="mt-5 grid grid-cols-3 gap-3 text-center">
-							{[
-								{ label: t({ fa: "پسندها", en: "Likes" }), value: "812" },
-								{
-									label: t({ fa: "دنبال‌کردن‌ها", en: "Follows" }),
-									value: "296",
-								},
-								{ label: t({ fa: "نظرها", en: "Comments" }), value: "176" },
-							].map((item) => (
-								<div
-									key={item.label}
-									className="rounded-lg bg-zinc-50 px-3 py-4"
 								>
-									<p className="text-xl font-semibold text-zinc-900">
-										{item.value}
-									</p>
-									<p className="text-xs text-zinc-500">{item.label}</p>
-								</div>
-							))}
-						</div>
-						<div className="mt-5 space-y-2 border-t border-zinc-100 pt-4 text-xs text-zinc-500">
-							<p>
-								✅ @studio.cafe —{" "}
-								{t({
-									fa: "۲۴ پست را در #coffeelover پسندید",
-									en: "liked 24 posts on #coffeelover",
-								})}
-							</p>
-							<p>
-								✅ @studio.cafe —{" "}
-								{t({
-									fa: "۶ حساب را دنبال کرد، استوری‌ها دیده شد",
-									en: "followed 6 accounts, stories watched",
-								})}
-							</p>
-							<p className="text-amber-600">
-								🕒{" "}
-								{t({
-									fa: "اجرای بعدی تا ۲ ساعت و ۱۵ دقیقه دیگر",
-									en: "Next run scheduled in 2h 15m",
-								})}
-							</p>
-						</div>
-					</div>
-				</section>
+									+18%
+								</Box>
+							</Stack>
+							<Box
+								sx={{
+									mt: 2.5,
+									display: "grid",
+									gridTemplateColumns: "repeat(3, 1fr)",
+									gap: 1.5,
+									textAlign: "center",
+								}}
+							>
+								{[
+									{ label: t({ fa: "پسندها", en: "Likes" }), value: "812" },
+									{
+										label: t({ fa: "دنبال‌کردن‌ها", en: "Follows" }),
+										value: "296",
+									},
+									{ label: t({ fa: "نظرها", en: "Comments" }), value: "176" },
+								].map((item) => (
+									<Box
+										key={item.label}
+										sx={{
+											borderRadius: 2,
+											bgcolor: "action.hover",
+											px: 1.5,
+											py: 2,
+										}}
+									>
+										<Typography variant="h6">{item.value}</Typography>
+										<Typography variant="caption" color="text.secondary">
+											{item.label}
+										</Typography>
+									</Box>
+								))}
+							</Box>
+							<Stack
+								spacing={1}
+								sx={{ mt: 2.5, pt: 2, borderTop: 1, borderColor: "divider" }}
+							>
+								<Typography variant="caption" color="text.secondary">
+									✅ @studio.cafe —{" "}
+									{t({
+										fa: "۲۴ پست را در #coffeelover پسندید",
+										en: "liked 24 posts on #coffeelover",
+									})}
+								</Typography>
+								<Typography variant="caption" color="text.secondary">
+									✅ @studio.cafe —{" "}
+									{t({
+										fa: "۶ حساب را دنبال کرد، استوری‌ها دیده شد",
+										en: "followed 6 accounts, stories watched",
+									})}
+								</Typography>
+								<Typography variant="caption" sx={{ color: "warning.dark" }}>
+									🕒{" "}
+									{t({
+										fa: "اجرای بعدی تا ۲ ساعت و ۱۵ دقیقه دیگر",
+										en: "Next run scheduled in 2h 15m",
+									})}
+								</Typography>
+							</Stack>
+						</CardContent>
+					</Card>
+				</Box>
 
-				<section className="grid gap-5 sm:grid-cols-3">
+				<Box
+					sx={{
+						display: "grid",
+						gap: 2.5,
+						gridTemplateColumns: {
+							xs: "1fr",
+							sm: "repeat(3, minmax(0, 1fr))",
+						},
+					}}
+				>
 					{features.map((feature) => (
-						<div
-							key={feature.title}
-							className="rounded-xl border border-zinc-200 bg-white p-6"
-						>
-							<span className="text-2xl">{feature.icon}</span>
-							<h2 className="mt-4 font-semibold text-zinc-900">
-								{feature.title}
-							</h2>
-							<p className="mt-2 text-sm text-zinc-600">{feature.body}</p>
-						</div>
+						<Card key={feature.title}>
+							<CardContent>
+								<Typography sx={{ fontSize: 26 }}>{feature.icon}</Typography>
+								<Typography variant="subtitle1" sx={{ mt: 1.5 }}>
+									{feature.title}
+								</Typography>
+								<Typography
+									variant="body2"
+									color="text.secondary"
+									sx={{ mt: 1, lineHeight: 1.8 }}
+								>
+									{feature.body}
+								</Typography>
+							</CardContent>
+						</Card>
 					))}
-				</section>
+				</Box>
 
-				<section className="mt-16 rounded-2xl border border-zinc-200 bg-white p-8">
-					<h2 className="text-xl font-semibold text-zinc-900">
-						{t({ fa: "چطور کار می‌کند", en: "How it works" })}
-					</h2>
-					<ol className="mt-6 grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
-						{steps.map((step, index) => (
-							<li key={step} className="flex gap-3">
-								<span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-xs font-semibold text-white">
-									{index + 1}
-								</span>
-								<span className="text-sm text-zinc-600">{step}</span>
-							</li>
-						))}
-					</ol>
-				</section>
-			</main>
+				<Card sx={{ mt: 8 }}>
+					<CardContent sx={{ p: { xs: 3, sm: 4 } }}>
+						<Typography variant="h5">
+							{t({ fa: "چطور کار می‌کند", en: "How it works" })}
+						</Typography>
+						<Box
+							component="ol"
+							sx={{
+								m: 0,
+								mt: 3,
+								p: 0,
+								listStyle: "none",
+								display: "grid",
+								gap: 2.5,
+								gridTemplateColumns: {
+									xs: "1fr",
+									sm: "repeat(2, minmax(0, 1fr))",
+									lg: "repeat(4, minmax(0, 1fr))",
+								},
+							}}
+						>
+							{steps.map((step, index) => (
+								<Box
+									component="li"
+									key={step}
+									sx={{ display: "flex", gap: 1.5 }}
+								>
+									<Box
+										sx={{
+											width: 28,
+											height: 28,
+											flexShrink: 0,
+											borderRadius: "50%",
+											display: "grid",
+											placeItems: "center",
+											bgcolor: "primary.main",
+											color: "white",
+											fontSize: 12,
+											fontWeight: 700,
+										}}
+									>
+										{index + 1}
+									</Box>
+									<Typography variant="body2" color="text.secondary">
+										{step}
+									</Typography>
+								</Box>
+							))}
+						</Box>
+					</CardContent>
+				</Card>
+			</Container>
 
-			<footer className="border-t border-zinc-200 py-6 text-center text-xs text-zinc-400">
+			<Divider />
+			<Typography
+				variant="caption"
+				color="text.secondary"
+				component="footer"
+				sx={{ display: "block", textAlign: "center", py: 3 }}
+			>
 				{t({
 					fa: "Growly · پنل خودکارسازی اینستاگرام مبتنی بر InstaPy",
 					en: "Growly · Instagram automation panel built on InstaPy",
 				})}
-			</footer>
-		</div>
+			</Typography>
+		</Box>
 	);
 }

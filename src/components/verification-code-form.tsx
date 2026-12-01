@@ -1,3 +1,6 @@
+import Box from "@mui/material/Box";
+import Stack from "@mui/material/Stack";
+import Typography from "@mui/material/Typography";
 import { useServerFn } from "@tanstack/react-start";
 import { type FormEvent, useState } from "react";
 
@@ -56,54 +59,58 @@ export function VerificationCodeForm({
 					en: "Instagram wants to confirm this login before continuing.",
 				})}
 			/>
-			<CardBody className="space-y-3">
-				<Alert tone="info">
-					{t(
-						{
-							fa: "ایمیل (یا برنامه احراز هویت) متصل به @{username} را بررسی کنید و کدی که اینستاگرام فرستاده وارد کنید. ورکر منتظر است و ورود را خودکار ادامه می‌دهد.",
-							en: "Check the email (or authenticator app) linked to @{username} and enter the code Instagram sent. The worker is waiting for it and will continue the login automatically.",
-						},
-						{ username },
-					)}
-				</Alert>
-				{delivered ? (
-					<Alert tone="success">
-						{t({
-							fa: "کد به ورکر ارسال شد. این صفحه چند ثانیه دیگر به‌روزرسانی می‌شود.",
-							en: "Code sent to the worker. This page will update on its own in a few seconds.",
-						})}
+			<CardBody>
+				<Stack spacing={2}>
+					<Alert tone="info">
+						{t(
+							{
+								fa: "ایمیل (یا برنامه احراز هویت) متصل به @{username} را بررسی کنید و کدی که اینستاگرام فرستاده وارد کنید. ورکر منتظر است و ورود را خودکار ادامه می‌دهد.",
+								en: "Check the email (or authenticator app) linked to @{username} and enter the code Instagram sent. The worker is waiting for it and will continue the login automatically.",
+							},
+							{ username },
+						)}
 					</Alert>
-				) : null}
-				{error ? <Alert>{error}</Alert> : null}
-				<form
-					onSubmit={handleSubmit}
-					className="flex flex-wrap items-end gap-3"
-				>
-					<Field
-						label={t({ fa: "کد تأیید", en: "Verification code" })}
-						className="min-w-40 flex-1"
-					>
-						<Input
-							inputMode="numeric"
-							autoComplete="one-time-code"
-							dir="ltr"
-							autoFocus
-							required
-							value={code}
-							onChange={(event) => setCode(event.target.value)}
-							placeholder={t({ fa: "مثلاً 123456", en: "e.g. 123456" })}
-						/>
-					</Field>
-					<Button type="submit" loading={pending}>
-						{t({ fa: "ارسال کد", en: "Submit code" })}
-					</Button>
-				</form>
-				<p className="text-xs text-zinc-500">
-					{t({
-						fa: "کد فقط یک بار استفاده و سپس حذف می‌شود. اگر منقضی شود، ورکر کد جدید می‌خواهد.",
-						en: "The code is used once and then discarded. If it expires, the worker will ask for a new one.",
-					})}
-				</p>
+					{delivered ? (
+						<Alert tone="success">
+							{t({
+								fa: "کد به ورکر ارسال شد. این صفحه چند ثانیه دیگر به‌روزرسانی می‌شود.",
+								en: "Code sent to the worker. This page will update on its own in a few seconds.",
+							})}
+						</Alert>
+					) : null}
+					{error ? <Alert>{error}</Alert> : null}
+					<form onSubmit={handleSubmit}>
+						<Stack
+							direction={{ xs: "column", sm: "row" }}
+							spacing={2}
+							sx={{ alignItems: { sm: "flex-end" } }}
+						>
+							<Box sx={{ flex: 1, minWidth: 160 }}>
+								<Field label={t({ fa: "کد تأیید", en: "Verification code" })}>
+									<Input
+										inputMode="numeric"
+										autoComplete="one-time-code"
+										dir="ltr"
+										autoFocus
+										required
+										value={code}
+										onChange={(event) => setCode(event.target.value)}
+										placeholder={t({ fa: "مثلاً 123456", en: "e.g. 123456" })}
+									/>
+								</Field>
+							</Box>
+							<Button type="submit" loading={pending}>
+								{t({ fa: "ارسال کد", en: "Submit code" })}
+							</Button>
+						</Stack>
+					</form>
+					<Typography variant="caption" color="text.secondary">
+						{t({
+							fa: "کد فقط یک بار استفاده و سپس حذف می‌شود. اگر منقضی شود، ورکر کد جدید می‌خواهد.",
+							en: "The code is used once and then discarded. If it expires, the worker will ask for a new one.",
+						})}
+					</Typography>
+				</Stack>
 			</CardBody>
 		</Card>
 	);

@@ -1,3 +1,6 @@
+import Box from "@mui/material/Box";
+import Stack from "@mui/material/Stack";
+import Typography from "@mui/material/Typography";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { type FormEvent, useState } from "react";
@@ -12,8 +15,12 @@ import {
 	Checkbox,
 	EmptyState,
 	Field,
+	Grid,
 	Input,
 	PageHeader,
+	PageStack,
+	Select,
+	Textarea,
 } from "@/components/ui";
 import type { GrowthSettings } from "@/db";
 import { listAccountsFn } from "@/functions/accounts.functions";
@@ -22,6 +29,7 @@ import {
 	saveGrowthSettingsFn,
 } from "@/functions/settings.functions";
 import { useI18n } from "@/lib/i18n-react";
+import { useTimeZone } from "@/lib/timezone-react";
 import { useMutationAction } from "@/lib/use-mutation";
 import { formatDateTime } from "@/lib/utils";
 import type { AccountSummary } from "@/server/accounts.server";
@@ -47,11 +55,35 @@ export const Route = createFileRoute("/_authenticated/settings")({
 
 type FormState = {
 	enabled: boolean;
+	mode: "hashtag_engagement" | "classic";
 	likeByTags: boolean;
 	followByTags: boolean;
 	interactByUsers: boolean;
 	unfollowEnabled: boolean;
 	watchStories: boolean;
+	hashtagTaskEnabled: boolean;
+	hashtagUnfollowTaskEnabled: boolean;
+	hashtagCommentsTaskEnabled: boolean;
+	hashtagStoriesTaskEnabled: boolean;
+	useBuiltInHashtags: boolean;
+	postsPerHashtag: number;
+	candidatesPerHashtag: number;
+	includeTopPosts: boolean;
+	unfollowAfterDays: number;
+	replyPercentage: number;
+	likeCommentsAccounts: number;
+	likeCommentsPosts: number;
+	likeCommentsPerPost: number;
+	storyAccounts: number;
+	maxLikesHourly: number;
+	maxCommentsHourly: number;
+	maxFollowsHourly: number;
+	maxUnfollowsHourly: number;
+	maxRunMinutes: number;
+	minHoursBetweenRuns: number;
+	chunkSize: number;
+	chunkPauseMin: number;
+	chunkPauseMax: number;
 	runsPerDay: number;
 	likesPerDay: number;
 	followsPerDay: number;
@@ -62,6 +94,7 @@ type FormState = {
 	followPercentage: number;
 	commentPercentage: number;
 	comments: string;
+	replies: string;
 	blacklistTags: string;
 	ignoreUsers: string;
 	dontIncludeUsers: string;
@@ -70,6 +103,7 @@ type FormState = {
 	maxFollowers: string;
 	minFollowing: string;
 	maxFollowing: string;
+	maxFollowDifference: string;
 	maxPostAgeDays: string;
 	skipPrivateAccounts: boolean;
 	actionDelayMinSec: number;
@@ -79,6 +113,75 @@ type FormState = {
 	daysOfWeek: number[];
 	timezone: string;
 };
+
+type ActivityLevel = "low" | "balanced" | "high";
+
+type ActivityPreset = Pick<
+	FormState,
+	| "maxLikesHourly"
+	| "maxCommentsHourly"
+	| "maxFollowsHourly"
+	| "maxUnfollowsHourly"
+	| "likesPerDay"
+	| "commentsPerDay"
+	| "followsPerDay"
+	| "unfollowsPerDay"
+>;
+
+/**
+ * One-click activity levels. Each preset sets the hourly safety caps and the
+ * matching daily budget together; the individual fields stay editable below,
+ * so a user can fine-tune one value without losing the rest.
+ */
+const ACTIVITY_PRESETS: Record<ActivityLevel, ActivityPreset> = {
+	low: {
+		maxLikesHourly: 15,
+		maxCommentsHourly: 3,
+		maxFollowsHourly: 6,
+		maxUnfollowsHourly: 8,
+		likesPerDay: 60,
+		commentsPerDay: 10,
+		followsPerDay: 25,
+		unfollowsPerDay: 25,
+	},
+	balanced: {
+		maxLikesHourly: 25,
+		maxCommentsHourly: 5,
+		maxFollowsHourly: 10,
+		maxUnfollowsHourly: 10,
+		likesPerDay: 100,
+		commentsPerDay: 15,
+		followsPerDay: 40,
+		unfollowsPerDay: 40,
+	},
+	high: {
+		maxLikesHourly: 40,
+		maxCommentsHourly: 10,
+		maxFollowsHourly: 18,
+		maxUnfollowsHourly: 18,
+		likesPerDay: 200,
+		commentsPerDay: 40,
+		followsPerDay: 80,
+		unfollowsPerDay: 80,
+	},
+};
+
+function detectActivityLevel(form: FormState): ActivityLevel | "custom" {
+	for (const level of Object.keys(ACTIVITY_PRESETS) as ActivityLevel[]) {
+		const preset = ACTIVITY_PRESETS[level];
+		const matches =
+			form.maxLikesHourly === preset.maxLikesHourly &&
+			form.maxCommentsHourly === preset.maxCommentsHourly &&
+			form.maxFollowsHourly === preset.maxFollowsHourly &&
+			form.maxUnfollowsHourly === preset.maxUnfollowsHourly &&
+			form.likesPerDay === preset.likesPerDay &&
+			form.commentsPerDay === preset.commentsPerDay &&
+			form.followsPerDay === preset.followsPerDay &&
+			form.unfollowsPerDay === preset.unfollowsPerDay;
+		if (matches) return level;
+	}
+	return "custom";
+}
 
 function toLines(values: string[]): string {
 	return values.join("\n");
@@ -94,11 +197,35 @@ function fromLines(value: string): string[] {
 function buildForm(settings: GrowthSettings): FormState {
 	return {
 		enabled: settings.enabled,
+		mode: settings.mode,
 		likeByTags: settings.likeByTags,
 		followByTags: settings.followByTags,
 		interactByUsers: settings.interactByUsers,
 		unfollowEnabled: settings.unfollowEnabled,
 		watchStories: settings.watchStories,
+		hashtagTaskEnabled: settings.hashtagTaskEnabled,
+		hashtagUnfollowTaskEnabled: settings.hashtagUnfollowTaskEnabled,
+		hashtagCommentsTaskEnabled: settings.hashtagCommentsTaskEnabled,
+		hashtagStoriesTaskEnabled: settings.hashtagStoriesTaskEnabled,
+		useBuiltInHashtags: settings.useBuiltInHashtags,
+		postsPerHashtag: settings.postsPerHashtag,
+		candidatesPerHashtag: settings.candidatesPerHashtag,
+		includeTopPosts: settings.includeTopPosts,
+		unfollowAfterDays: settings.unfollowAfterDays,
+		replyPercentage: settings.replyPercentage,
+		likeCommentsAccounts: settings.likeCommentsAccounts,
+		likeCommentsPosts: settings.likeCommentsPosts,
+		likeCommentsPerPost: settings.likeCommentsPerPost,
+		storyAccounts: settings.storyAccounts,
+		maxLikesHourly: settings.maxLikesHourly,
+		maxCommentsHourly: settings.maxCommentsHourly,
+		maxFollowsHourly: settings.maxFollowsHourly,
+		maxUnfollowsHourly: settings.maxUnfollowsHourly,
+		maxRunMinutes: settings.maxRunMinutes,
+		minHoursBetweenRuns: settings.minHoursBetweenRuns,
+		chunkSize: settings.chunkSize,
+		chunkPauseMin: settings.chunkPauseMin,
+		chunkPauseMax: settings.chunkPauseMax,
 		runsPerDay: settings.runsPerDay,
 		likesPerDay: settings.likesPerDay,
 		followsPerDay: settings.followsPerDay,
@@ -109,6 +236,7 @@ function buildForm(settings: GrowthSettings): FormState {
 		followPercentage: settings.followPercentage,
 		commentPercentage: settings.commentPercentage,
 		comments: toLines(settings.comments),
+		replies: toLines(settings.replies),
 		blacklistTags: toLines(settings.blacklistTags),
 		ignoreUsers: toLines(settings.ignoreUsers),
 		dontIncludeUsers: toLines(settings.dontIncludeUsers),
@@ -117,6 +245,7 @@ function buildForm(settings: GrowthSettings): FormState {
 		maxFollowers: settings.maxFollowers?.toString() ?? "",
 		minFollowing: settings.minFollowing?.toString() ?? "",
 		maxFollowing: settings.maxFollowing?.toString() ?? "",
+		maxFollowDifference: settings.maxFollowDifference?.toString() ?? "",
 		maxPostAgeDays: settings.maxPostAgeDays?.toString() ?? "",
 		skipPrivateAccounts: settings.skipPrivateAccounts,
 		actionDelayMinSec: settings.actionDelayMinSec,
@@ -134,9 +263,6 @@ function numberOrNull(value: string): number | null {
 	const parsed = Number(trimmed);
 	return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
 }
-
-const TEXTAREA_CLASS =
-	"min-h-20 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm shadow-sm outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100";
 
 function NumberField({
 	label,
@@ -173,7 +299,7 @@ function SettingsPage() {
 
 	if (!accountId || !settings) {
 		return (
-			<div className="space-y-6">
+			<PageStack>
 				<PageHeader title={t("nav.settings")} />
 				<Card>
 					<EmptyState
@@ -187,7 +313,7 @@ function SettingsPage() {
 						})}
 					/>
 				</Card>
-			</div>
+			</PageStack>
 		);
 	}
 
@@ -218,6 +344,7 @@ function SettingsForm({
 	const saveSettings = useServerFn(saveGrowthSettingsFn);
 	const { pending, error, setError, run } = useMutationAction();
 	const { t, lang } = useI18n();
+	const { timeZone } = useTimeZone();
 	const [saved, setSaved] = useState(false);
 	const [form, setForm] = useState<FormState>(() => buildForm(settings));
 
@@ -233,6 +360,27 @@ function SettingsForm({
 
 	const patch = (values: Partial<FormState>) =>
 		setForm((current) => ({ ...current, ...values }));
+
+	const activityLevel = detectActivityLevel(form);
+	const activityLabel = (level: ActivityLevel) => {
+		const preset = ACTIVITY_PRESETS[level];
+		return t(
+			{
+				fa: "{name} — {follows} فالو و {comments} کامنت در ساعت",
+				en: "{name} — {follows} follows / {comments} comments per hour",
+			},
+			{
+				name:
+					level === "low"
+						? t({ fa: "کم", en: "Low" })
+						: level === "balanced"
+							? t({ fa: "متعادل", en: "Balanced" })
+							: t({ fa: "زیاد", en: "High" }),
+				follows: preset.maxFollowsHourly,
+				comments: preset.maxCommentsHourly,
+			},
+		);
+	};
 
 	async function handleSubmit(event: FormEvent) {
 		event.preventDefault();
@@ -256,12 +404,45 @@ function SettingsForm({
 			);
 			return;
 		}
+		if (form.chunkPauseMax < form.chunkPauseMin) {
+			setError(
+				t({
+					fa: "حداکثر مکث طولانی باید بزرگ‌تر یا مساوی حداقل آن باشد.",
+					en: "The maximum long pause must be greater than or equal to the minimum",
+				}),
+			);
+			return;
+		}
 
 		const ok = await run(() =>
 			saveSettings({
 				data: {
 					accountId,
 					enabled: form.enabled,
+					mode: form.mode,
+					hashtagTaskEnabled: form.hashtagTaskEnabled,
+					hashtagUnfollowTaskEnabled: form.hashtagUnfollowTaskEnabled,
+					hashtagCommentsTaskEnabled: form.hashtagCommentsTaskEnabled,
+					hashtagStoriesTaskEnabled: form.hashtagStoriesTaskEnabled,
+					useBuiltInHashtags: form.useBuiltInHashtags,
+					postsPerHashtag: form.postsPerHashtag,
+					candidatesPerHashtag: form.candidatesPerHashtag,
+					includeTopPosts: form.includeTopPosts,
+					unfollowAfterDays: form.unfollowAfterDays,
+					replyPercentage: form.replyPercentage,
+					likeCommentsAccounts: form.likeCommentsAccounts,
+					likeCommentsPosts: form.likeCommentsPosts,
+					likeCommentsPerPost: form.likeCommentsPerPost,
+					storyAccounts: form.storyAccounts,
+					maxLikesHourly: form.maxLikesHourly,
+					maxCommentsHourly: form.maxCommentsHourly,
+					maxFollowsHourly: form.maxFollowsHourly,
+					maxUnfollowsHourly: form.maxUnfollowsHourly,
+					maxRunMinutes: form.maxRunMinutes,
+					minHoursBetweenRuns: form.minHoursBetweenRuns,
+					chunkSize: form.chunkSize,
+					chunkPauseMin: form.chunkPauseMin,
+					chunkPauseMax: form.chunkPauseMax,
 					likeByTags: form.likeByTags,
 					followByTags: form.followByTags,
 					interactByUsers: form.interactByUsers,
@@ -277,6 +458,7 @@ function SettingsForm({
 					followPercentage: form.followPercentage,
 					commentPercentage: form.commentPercentage,
 					comments: fromLines(form.comments),
+					replies: fromLines(form.replies),
 					blacklistTags: fromLines(form.blacklistTags),
 					ignoreUsers: fromLines(form.ignoreUsers),
 					dontIncludeUsers: fromLines(form.dontIncludeUsers),
@@ -285,6 +467,7 @@ function SettingsForm({
 					maxFollowers: numberOrNull(form.maxFollowers),
 					minFollowing: numberOrNull(form.minFollowing),
 					maxFollowing: numberOrNull(form.maxFollowing),
+					maxFollowDifference: numberOrNull(form.maxFollowDifference),
 					maxPostAgeDays: numberOrNull(form.maxPostAgeDays),
 					skipPrivateAccounts: form.skipPrivateAccounts,
 					actionDelayMinSec: form.actionDelayMinSec,
@@ -303,419 +486,869 @@ function SettingsForm({
 		accounts.find((account) => account.id === accountId)?.username ?? "";
 
 	return (
-		<form onSubmit={handleSubmit} className="space-y-6">
-			<PageHeader
-				title={t("nav.settings")}
-				description={t(
-					{
-						fa: "رفتار خودکارسازی برای @{username}",
-						en: "Automation behaviour for @{username}",
-					},
-					{ username },
-				)}
-				action={
-					<div className="flex items-center gap-3">
-						<AccountPicker
-							accounts={accounts}
-							value={accountId}
-							onChange={onAccountChange}
-						/>
-						<Button type="submit" loading={pending}>
-							{t({ fa: "ذخیره تنظیمات", en: "Save settings" })}
-						</Button>
-					</div>
-				}
-			/>
-
-			{error ? <Alert>{error}</Alert> : null}
-			{saved ? (
-				<Alert tone="success">
-					{t({ fa: "تنظیمات ذخیره شد.", en: "Settings saved." })}
-				</Alert>
-			) : null}
-
-			<Card>
-				<CardHeader
-					title={t({ fa: "عمومی", en: "General" })}
-					description={t({
-						fa: "کلید اصلی و فعالیت‌های خودکاری که انجام می‌شود.",
-						en: "Master switch and the automated activities to perform.",
-					})}
+		<form onSubmit={handleSubmit}>
+			<PageStack>
+				<PageHeader
+					title={t("nav.settings")}
+					description={t(
+						{
+							fa: "رفتار خودکارسازی برای @{username}",
+							en: "Automation behaviour for @{username}",
+						},
+						{ username },
+					)}
+					action={
+						<Stack
+							direction="row"
+							spacing={1.5}
+							sx={{ alignItems: "center", flexWrap: "wrap" }}
+						>
+							<AccountPicker
+								accounts={accounts}
+								value={accountId}
+								onChange={onAccountChange}
+							/>
+							<Button type="submit" loading={pending}>
+								{t({ fa: "ذخیره تنظیمات", en: "Save settings" })}
+							</Button>
+						</Stack>
+					}
 				/>
-				<CardBody className="space-y-4">
-					<Checkbox
-						label={t({
-							fa: "فعال کردن خودکارسازی رشد برای این حساب",
-							en: "Enable growth automation for this account",
-						})}
-						checked={form.enabled}
-						onChange={(event) => patch({ enabled: event.target.checked })}
-					/>
-					<div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-						<Checkbox
-							label={t({
-								fa: "پسندیدن پست‌ها بر اساس هشتگ",
-								en: "Like posts by hashtags",
-							})}
-							checked={form.likeByTags}
-							onChange={(event) => patch({ likeByTags: event.target.checked })}
-						/>
-						<Checkbox
-							label={t({
-								fa: "دنبال کردن کاربران از هشتگ‌ها",
-								en: "Follow users from hashtags",
-							})}
-							checked={form.followByTags}
-							onChange={(event) =>
-								patch({ followByTags: event.target.checked })
-							}
-						/>
-						<Checkbox
-							label={t({
-								fa: "تعامل با کاربران مشخص",
-								en: "Interact with specific users",
-							})}
-							checked={form.interactByUsers}
-							onChange={(event) =>
-								patch({ interactByUsers: event.target.checked })
-							}
-						/>
-						<Checkbox
-							label={t({
-								fa: "لغو دنبال کردن دنبال‌نکننده‌ها",
-								en: "Unfollow non-followers",
-							})}
-							checked={form.unfollowEnabled}
-							onChange={(event) =>
-								patch({ unfollowEnabled: event.target.checked })
-							}
-						/>
-						<Checkbox
-							label={t({ fa: "دیدن استوری‌ها", en: "Watch stories" })}
-							checked={form.watchStories}
-							onChange={(event) =>
-								patch({ watchStories: event.target.checked })
-							}
-						/>
-						<Checkbox
-							label={t({
-								fa: "رد کردن حساب‌های خصوصی",
-								en: "Skip private accounts",
-							})}
-							checked={form.skipPrivateAccounts}
-							onChange={(event) =>
-								patch({ skipPrivateAccounts: event.target.checked })
-							}
-						/>
-					</div>
-				</CardBody>
-			</Card>
 
-			<Card>
-				<CardHeader
-					title={t({ fa: "بودجه روزانه", en: "Daily budget" })}
-					description={t({
-						fa: "حداکثر اقداماتی که زمان‌بند در طول روز پخش می‌کند.",
-						en: "Maximum actions spread across the day by the scheduler.",
-					})}
-				/>
-				<CardBody className="grid gap-4 sm:grid-cols-3 lg:grid-cols-6">
-					<NumberField
-						label={t({ fa: "اجرا در روز", en: "Runs per day" })}
-						value={form.runsPerDay}
-						max={96}
-						onChange={(value) => patch({ runsPerDay: value })}
-					/>
-					<NumberField
-						label={t({ fa: "پسند در روز", en: "Likes / day" })}
-						value={form.likesPerDay}
-						max={2000}
-						onChange={(value) => patch({ likesPerDay: value })}
-					/>
-					<NumberField
-						label={t({ fa: "دنبال‌کردن در روز", en: "Follows / day" })}
-						value={form.followsPerDay}
-						max={1000}
-						onChange={(value) => patch({ followsPerDay: value })}
-					/>
-					<NumberField
-						label={t({
-							fa: "لغو دنبال‌کردن در روز",
-							en: "Unfollows / day",
-						})}
-						value={form.unfollowsPerDay}
-						max={1000}
-						onChange={(value) => patch({ unfollowsPerDay: value })}
-					/>
-					<NumberField
-						label={t({ fa: "نظر در روز", en: "Comments / day" })}
-						value={form.commentsPerDay}
-						max={500}
-						onChange={(value) => patch({ commentsPerDay: value })}
-					/>
-					<NumberField
-						label={t({ fa: "استوری در روز", en: "Stories / day" })}
-						value={form.storiesPerDay}
-						max={500}
-						onChange={(value) => patch({ storiesPerDay: value })}
-					/>
-				</CardBody>
-			</Card>
+				{error ? <Alert>{error}</Alert> : null}
+				{saved ? (
+					<Alert tone="success">
+						{t({ fa: "تنظیمات ذخیره شد.", en: "Settings saved." })}
+					</Alert>
+				) : null}
 
-			<Card>
-				<CardHeader
-					title={t({ fa: "رفتار هر اجرا", en: "Per-run behaviour" })}
-				/>
-				<CardBody className="grid gap-4 sm:grid-cols-3">
-					<NumberField
-						label={t({ fa: "تعامل در هر اجرا", en: "Interactions per run" })}
-						value={form.interactionsPerRun}
-						min={1}
-						max={500}
-						onChange={(value) => patch({ interactionsPerRun: value })}
-					/>
-					<NumberField
-						label={t({ fa: "درصد دنبال‌کردن", en: "Follow percentage" })}
-						hint={t({
-							fa: "درصد پست‌های بازدیدشده برای دنبال کردن",
-							en: "% of visited posts to follow",
+				<Card>
+					<CardHeader
+						title={t({ fa: "حالت خودکارسازی", en: "Automation mode" })}
+						description={t({
+							fa: "موتور اجرای کارهای رشد را انتخاب کنید. حالت پیش‌فرض بر پایه اسکریپت hashtag_engagement است.",
+							en: "Choose the growth engine. The default mode is based on the hashtag_engagement script.",
 						})}
-						value={form.followPercentage}
-						max={100}
-						onChange={(value) => patch({ followPercentage: value })}
 					/>
-					<NumberField
-						label={t({ fa: "درصد نظر", en: "Comment percentage" })}
-						hint={t({
-							fa: "درصد پست‌های بازدیدشده برای نظر دادن",
-							en: "% of visited posts to comment",
-						})}
-						value={form.commentPercentage}
-						max={100}
-						onChange={(value) => patch({ commentPercentage: value })}
-					/>
-					<Field
-						label={t({ fa: "قالب‌های نظر", en: "Comment templates" })}
-						hint={t({
-							fa: "هر خط یک مورد. InstaPy به‌صورت تصادفی انتخاب می‌کند.",
-							en: "One per line. InstaPy picks randomly.",
-						})}
-						className="sm:col-span-3"
-					>
-						<textarea
-							className={TEXTAREA_CLASS}
-							value={form.comments}
-							onChange={(event) => patch({ comments: event.target.value })}
-						/>
-					</Field>
-				</CardBody>
-			</Card>
+					<CardBody>
+						<Field
+							label={t({ fa: "حالت", en: "Mode" })}
+							hint={t({
+								fa: "حالت پیش‌فرض از منطق hashtag_engagement.py استفاده می‌کند. حالت کلاسیک همان فازهای قبلی InstaPy است.",
+								en: "The default mode uses hashtag_engagement.py logic. Classic mode keeps the previous InstaPy phases.",
+							})}
+						>
+							<Select
+								value={form.mode}
+								onChange={(event) =>
+									patch({
+										mode: event.target.value as FormState["mode"],
+									})
+								}
+							>
+								<option value="hashtag_engagement">
+									{t({
+										fa: "پیش‌فرض — تعامل با هشتگ",
+										en: "Default — Hashtag engagement",
+									})}
+								</option>
+								<option value="classic">
+									{t({
+										fa: "کلاسیک — فازهای InstaPy",
+										en: "Classic — InstaPy phases",
+									})}
+								</option>
+							</Select>
+						</Field>
+					</CardBody>
+				</Card>
 
-			<Card>
-				<CardHeader
-					title={t({ fa: "فیلترها", en: "Filters" })}
-					description={t({
-						fa: "فیلترهای کیفیت مخاطب و ایمنی.",
-						en: "Audience quality and safety filters.",
-					})}
-				/>
-				<CardBody className="grid gap-4 sm:grid-cols-3">
-					<Field
-						label={t({ fa: "حداقل دنبال‌کننده", en: "Min followers" })}
-						hint={t({
-							fa: "برای بدون محدودیت خالی بگذارید",
-							en: "Leave empty for no limit",
+				<Card>
+					<CardHeader
+						title={t({ fa: "عمومی", en: "General" })}
+						description={t({
+							fa: "کلید اصلی و فعالیت‌های خودکاری که انجام می‌شود.",
+							en: "Master switch and the automated activities to perform.",
 						})}
-					>
-						<Input
-							type="number"
-							value={form.minFollowers}
-							onChange={(event) => patch({ minFollowers: event.target.value })}
-						/>
-					</Field>
-					<Field label={t({ fa: "حداکثر دنبال‌کننده", en: "Max followers" })}>
-						<Input
-							type="number"
-							value={form.maxFollowers}
-							onChange={(event) => patch({ maxFollowers: event.target.value })}
-						/>
-					</Field>
-					<Field label={t({ fa: "حداقل دنبال‌شده", en: "Min following" })}>
-						<Input
-							type="number"
-							value={form.minFollowing}
-							onChange={(event) => patch({ minFollowing: event.target.value })}
-						/>
-					</Field>
-					<Field label={t({ fa: "حداکثر دنبال‌شده", en: "Max following" })}>
-						<Input
-							type="number"
-							value={form.maxFollowing}
-							onChange={(event) => patch({ maxFollowing: event.target.value })}
-						/>
-					</Field>
-					<Field
-						label={t({
-							fa: "حداکثر عمر پست (روز)",
-							en: "Max post age (days)",
-						})}
-					>
-						<Input
-							type="number"
-							value={form.maxPostAgeDays}
-							onChange={(event) =>
-								patch({ maxPostAgeDays: event.target.value })
-							}
-						/>
-					</Field>
-					<Field
-						label={t({ fa: "هشتگ‌های مسدود", en: "Blacklisted tags" })}
-						hint={t({
-							fa: "هر خط یک مورد، هرگز پسندیده نمی‌شود",
-							en: "One per line, never liked",
-						})}
-					>
-						<textarea
-							dir="ltr"
-							className={TEXTAREA_CLASS}
-							value={form.blacklistTags}
-							onChange={(event) => patch({ blacklistTags: event.target.value })}
-						/>
-					</Field>
-					<Field
-						label={t({
-							fa: "کاربران نادیده‌گرفته‌شده",
-							en: "Ignored users",
-						})}
-						hint={t({ fa: "هر خط یک مورد", en: "One per line" })}
-					>
-						<textarea
-							dir="ltr"
-							className={TEXTAREA_CLASS}
-							value={form.ignoreUsers}
-							onChange={(event) => patch({ ignoreUsers: event.target.value })}
-						/>
-					</Field>
-					<Field
-						label={t({ fa: "هرگز شامل نشود", en: "Never include" })}
-						hint={t({
-							fa: "دوستانی که هرگز با آن‌ها تعامل نشود",
-							en: "Friends to never interact with",
-						})}
-					>
-						<textarea
-							dir="ltr"
-							className={TEXTAREA_CLASS}
-							value={form.dontIncludeUsers}
-							onChange={(event) =>
-								patch({ dontIncludeUsers: event.target.value })
-							}
-						/>
-					</Field>
-					<Field
-						label={t({
-							fa: "کاربران برای تعامل",
-							en: "Interact-with users",
-						})}
-						hint={t({
-							fa: "در فعالیت «تعامل با کاربران» استفاده می‌شود",
-							en: "Used by the 'interact by users' activity",
-						})}
-					>
-						<textarea
-							dir="ltr"
-							className={TEXTAREA_CLASS}
-							value={form.interactUsers}
-							onChange={(event) => patch({ interactUsers: event.target.value })}
-						/>
-					</Field>
-				</CardBody>
-			</Card>
-
-			<Card>
-				<CardHeader
-					title={t({ fa: "زمان‌بندی و سرعت", en: "Schedule & pacing" })}
-					description={t({
-						fa: "چه زمانی ورکر می‌تواند اجرا شود و با چه سرعتی.",
-						en: "When the worker may run and how fast.",
-					})}
-				/>
-				<CardBody className="space-y-4">
-					<div className="grid gap-4 sm:grid-cols-4">
-						<NumberField
-							label={t({ fa: "ساعت شروع", en: "Start hour" })}
-							value={form.workingHoursStart}
-							max={23}
-							onChange={(value) => patch({ workingHoursStart: value })}
-						/>
-						<NumberField
-							label={t({ fa: "ساعت پایان", en: "End hour" })}
-							value={form.workingHoursEnd}
-							max={23}
-							onChange={(value) => patch({ workingHoursEnd: value })}
-						/>
-						<NumberField
-							label={t({ fa: "حداقل تأخیر (ثانیه)", en: "Min delay (sec)" })}
-							value={form.actionDelayMinSec}
-							min={1}
-							max={600}
-							onChange={(value) => patch({ actionDelayMinSec: value })}
-						/>
-						<NumberField
-							label={t({ fa: "حداکثر تأخیر (ثانیه)", en: "Max delay (sec)" })}
-							value={form.actionDelayMaxSec}
-							min={1}
-							max={600}
-							onChange={(value) => patch({ actionDelayMaxSec: value })}
-						/>
-					</div>
-					<Field
-						label={t({ fa: "منطقه زمانی", en: "Timezone" })}
-						hint={t({
-							fa: "منطقه زمانی IANA، مثلاً Europe/Berlin یا Asia/Tehran",
-							en: "IANA timezone, e.g. Europe/Berlin or Asia/Tehran",
-						})}
-					>
-						<Input
-							dir="ltr"
-							value={form.timezone}
-							onChange={(event) => patch({ timezone: event.target.value })}
-						/>
-					</Field>
-					<div>
-						<span className="mb-1.5 block text-xs font-medium text-zinc-700">
-							{t({ fa: "روزهای فعال", en: "Active days" })}
-						</span>
-						<div className="flex flex-wrap gap-3">
-							{weekdayLabels.map((day, index) => (
-								<Checkbox
-									key={day}
-									label={day}
-									checked={form.daysOfWeek.includes(index)}
-									onChange={(event) => {
-										const next = event.target.checked
-											? [...form.daysOfWeek, index]
-											: form.daysOfWeek.filter((value) => value !== index);
-										patch({ daysOfWeek: Array.from(new Set(next)).sort() });
+					/>
+					<CardBody>
+						<Stack spacing={2}>
+							<Checkbox
+								label={t({
+									fa: "فعال کردن خودکارسازی رشد برای این حساب",
+									en: "Enable growth automation for this account",
+								})}
+								checked={form.enabled}
+								onChange={(event) => patch({ enabled: event.target.checked })}
+							/>
+							{form.mode === "hashtag_engagement" ? (
+								<Box
+									sx={{
+										display: "grid",
+										gap: 1.5,
+										gridTemplateColumns: {
+											xs: "1fr",
+											sm: "repeat(2, minmax(0, 1fr))",
+											lg: "repeat(3, minmax(0, 1fr))",
+										},
 									}}
-								/>
-							))}
-						</div>
-					</div>
-					<p className="text-xs text-zinc-400">
-						{t(
-							{ fa: "آخرین ذخیره {date}", en: "Last saved {date}" },
-							{ date: formatDateTime(settings.updatedAt, lang) },
-						)}
-					</p>
-				</CardBody>
-			</Card>
+								>
+									<Checkbox
+										label={t({
+											fa: "کار هشتگ‌ها (لایک، کامنت، فالو)",
+											en: "Hashtag task (like, comment, follow)",
+										})}
+										checked={form.hashtagTaskEnabled}
+										onChange={(event) =>
+											patch({ hashtagTaskEnabled: event.target.checked })
+										}
+									/>
+									<Checkbox
+										label={t({
+											fa: "کار لغو دنبال کردن دنبال‌نکننده‌ها",
+											en: "Unfollow task",
+										})}
+										checked={form.hashtagUnfollowTaskEnabled}
+										onChange={(event) =>
+											patch({
+												hashtagUnfollowTaskEnabled: event.target.checked,
+											})
+										}
+									/>
+									<Checkbox
+										label={t({
+											fa: "کار لایک و پاسخ به کامنت‌ها",
+											en: "Comment likes & replies task",
+										})}
+										checked={form.hashtagCommentsTaskEnabled}
+										onChange={(event) =>
+											patch({
+												hashtagCommentsTaskEnabled: event.target.checked,
+											})
+										}
+									/>
+									<Checkbox
+										label={t({
+											fa: "کار دیدن استوری‌ها",
+											en: "Stories task",
+										})}
+										checked={form.hashtagStoriesTaskEnabled}
+										onChange={(event) =>
+											patch({
+												hashtagStoriesTaskEnabled: event.target.checked,
+											})
+										}
+									/>
+									<Checkbox
+										label={t({
+											fa: "افزودن فهرست هشتگ‌های داخلی اسکریپت",
+											en: "Include the script's built-in hashtag list",
+										})}
+										checked={form.useBuiltInHashtags}
+										onChange={(event) =>
+											patch({ useBuiltInHashtags: event.target.checked })
+										}
+									/>
+								</Box>
+							) : (
+								<Box
+									sx={{
+										display: "grid",
+										gap: 1.5,
+										gridTemplateColumns: {
+											xs: "1fr",
+											sm: "repeat(2, minmax(0, 1fr))",
+											lg: "repeat(3, minmax(0, 1fr))",
+										},
+									}}
+								>
+									<Checkbox
+										label={t({
+											fa: "پسندیدن پست‌ها بر اساس هشتگ",
+											en: "Like posts by hashtags",
+										})}
+										checked={form.likeByTags}
+										onChange={(event) =>
+											patch({ likeByTags: event.target.checked })
+										}
+									/>
+									<Checkbox
+										label={t({
+											fa: "دنبال کردن کاربران از هشتگ‌ها",
+											en: "Follow users from hashtags",
+										})}
+										checked={form.followByTags}
+										onChange={(event) =>
+											patch({ followByTags: event.target.checked })
+										}
+									/>
+									<Checkbox
+										label={t({
+											fa: "تعامل با کاربران مشخص",
+											en: "Interact with specific users",
+										})}
+										checked={form.interactByUsers}
+										onChange={(event) =>
+											patch({ interactByUsers: event.target.checked })
+										}
+									/>
+									<Checkbox
+										label={t({
+											fa: "لغو دنبال کردن دنبال‌نکننده‌ها",
+											en: "Unfollow non-followers",
+										})}
+										checked={form.unfollowEnabled}
+										onChange={(event) =>
+											patch({ unfollowEnabled: event.target.checked })
+										}
+									/>
+									<Checkbox
+										label={t({ fa: "دیدن استوری‌ها", en: "Watch stories" })}
+										checked={form.watchStories}
+										onChange={(event) =>
+											patch({ watchStories: event.target.checked })
+										}
+									/>
+									<Checkbox
+										label={t({
+											fa: "رد کردن حساب‌های خصوصی",
+											en: "Skip private accounts",
+										})}
+										checked={form.skipPrivateAccounts}
+										onChange={(event) =>
+											patch({ skipPrivateAccounts: event.target.checked })
+										}
+									/>
+								</Box>
+							)}
+						</Stack>
+					</CardBody>
+				</Card>
 
-			<div className="flex justify-end">
-				<Button type="submit" loading={pending}>
-					{t({ fa: "ذخیره تنظیمات", en: "Save settings" })}
-				</Button>
-			</div>
+				{form.mode === "hashtag_engagement" ? (
+					<Card>
+						<CardHeader
+							title={t({
+								fa: "تعامل با هشتگ",
+								en: "Hashtag engagement",
+							})}
+							description={t({
+								fa: "کنترل‌های اسکریپت hashtag_engagement: نرخ اقدام، تسک‌های اضافی، سقف‌های ایمنی و فاصله بین اجراها.",
+								en: "hashtag_engagement controls: action rates, extra tasks, safety caps and run spacing.",
+							})}
+						/>
+						<CardBody>
+							<Stack spacing={3}>
+								<Grid columns={3}>
+									<NumberField
+										label={t({
+											fa: "پست در هر هشتگ",
+											en: "Posts per hashtag",
+										})}
+										value={form.postsPerHashtag}
+										min={1}
+										max={10}
+										onChange={(value) => patch({ postsPerHashtag: value })}
+									/>
+									<NumberField
+										label={t({
+											fa: "کاندید در هر هشتگ",
+											en: "Candidates per hashtag",
+										})}
+										value={form.candidatesPerHashtag}
+										min={1}
+										max={50}
+										onChange={(value) => patch({ candidatesPerHashtag: value })}
+									/>
+									<NumberField
+										label={t({ fa: "درصد دنبال‌کردن", en: "Follow percentage" })}
+										value={form.followPercentage}
+										max={100}
+										onChange={(value) => patch({ followPercentage: value })}
+									/>
+									<NumberField
+										label={t({ fa: "درصد نظر", en: "Comment percentage" })}
+										value={form.commentPercentage}
+										max={100}
+										onChange={(value) => patch({ commentPercentage: value })}
+									/>
+									<NumberField
+										label={t({
+											fa: "لغو فالو پس از چند روز",
+											en: "Unfollow after (days)",
+										})}
+										value={form.unfollowAfterDays}
+										max={365}
+										onChange={(value) => patch({ unfollowAfterDays: value })}
+									/>
+									<NumberField
+										label={t({ fa: "درصد پاسخ", en: "Reply percentage" })}
+										value={form.replyPercentage}
+										max={100}
+										onChange={(value) => patch({ replyPercentage: value })}
+									/>
+									<NumberField
+										label={t({
+											fa: "حساب‌های لایک کامنت",
+											en: "Comment-like accounts",
+										})}
+										value={form.likeCommentsAccounts}
+										max={10}
+										onChange={(value) => patch({ likeCommentsAccounts: value })}
+									/>
+									<NumberField
+										label={t({
+											fa: "پست‌های بررسی‌شده هر حساب",
+											en: "Posts per account",
+										})}
+										value={form.likeCommentsPosts}
+										max={3}
+										onChange={(value) => patch({ likeCommentsPosts: value })}
+									/>
+									<NumberField
+										label={t({
+											fa: "کامنت لایک‌شده در هر پست",
+											en: "Comments liked per post",
+										})}
+										value={form.likeCommentsPerPost}
+										max={5}
+										onChange={(value) => patch({ likeCommentsPerPost: value })}
+									/>
+									<NumberField
+										label={t({
+											fa: "حساب‌های استوری",
+											en: "Story accounts",
+										})}
+										value={form.storyAccounts}
+										max={20}
+										onChange={(value) => patch({ storyAccounts: value })}
+									/>
+									<Box sx={{ gridColumn: { sm: "span 2", lg: "span 3" } }}>
+										<Field
+											label={t({
+												fa: "سطح فعالیت",
+												en: "Activity level",
+											})}
+											hint={t({
+												fa: "یک سطح انتخاب کنید تا سقف‌های ساعتی و روزانه با هم تنظیم شوند. بعد از انتخاب، هر عدد را می‌توانید دستی تغییر دهید.",
+												en: "Pick a level to set the hourly and daily caps together. After that you can still edit any number below.",
+											})}
+										>
+											<Select
+												value={activityLevel}
+												onChange={(event) => {
+													const level = event.target.value as
+														| ActivityLevel
+														| "custom";
+													if (level !== "custom") {
+														patch(ACTIVITY_PRESETS[level]);
+													}
+												}}
+											>
+												<option value="low">{activityLabel("low")}</option>
+												<option value="balanced">
+													{activityLabel("balanced")}
+												</option>
+												<option value="high">{activityLabel("high")}</option>
+												{activityLevel === "custom" ? (
+													<option value="custom">
+														{t({ fa: "سفارشی", en: "Custom" })}
+													</option>
+												) : null}
+											</Select>
+										</Field>
+									</Box>
+									<NumberField
+										label={t({
+											fa: "حداکثر لایک در ساعت",
+											en: "Max likes per hour",
+										})}
+										value={form.maxLikesHourly}
+										min={1}
+										max={50}
+										onChange={(value) => patch({ maxLikesHourly: value })}
+									/>
+									<NumberField
+										label={t({
+											fa: "حداکثر کامنت در ساعت",
+											en: "Max comments per hour",
+										})}
+										value={form.maxCommentsHourly}
+										min={1}
+										max={12}
+										onChange={(value) => patch({ maxCommentsHourly: value })}
+									/>
+									<NumberField
+										label={t({
+											fa: "حداکثر فالو در ساعت",
+											en: "Max follows per hour",
+										})}
+										value={form.maxFollowsHourly}
+										min={1}
+										max={20}
+										onChange={(value) => patch({ maxFollowsHourly: value })}
+									/>
+									<NumberField
+										label={t({
+											fa: "حداکثر آنفالو در ساعت",
+											en: "Max unfollows per hour",
+										})}
+										value={form.maxUnfollowsHourly}
+										min={1}
+										max={20}
+										onChange={(value) => patch({ maxUnfollowsHourly: value })}
+									/>
+									<NumberField
+										label={t({
+											fa: "حداکثر زمان اجرا (دقیقه)",
+											en: "Max run time (min)",
+										})}
+										value={form.maxRunMinutes}
+										min={1}
+										max={240}
+										onChange={(value) => patch({ maxRunMinutes: value })}
+									/>
+									<NumberField
+										label={t({
+											fa: "فاصله بین اجراها (ساعت)",
+											en: "Cooldown (hours)",
+										})}
+										value={form.minHoursBetweenRuns}
+										max={168}
+										onChange={(value) => patch({ minHoursBetweenRuns: value })}
+									/>
+									<NumberField
+										label={t({
+											fa: "هشتگ در هر گروه",
+											en: "Hashtags per group",
+										})}
+										value={form.chunkSize}
+										min={1}
+										max={50}
+										onChange={(value) => patch({ chunkSize: value })}
+									/>
+									<NumberField
+										label={t({
+											fa: "حداقل مکث گروه (دقیقه)",
+											en: "Min group pause (min)",
+										})}
+										value={form.chunkPauseMin}
+										max={120}
+										onChange={(value) => patch({ chunkPauseMin: value })}
+									/>
+									<NumberField
+										label={t({
+											fa: "حداکثر مکث گروه (دقیقه)",
+											en: "Max group pause (min)",
+										})}
+										value={form.chunkPauseMax}
+										max={120}
+										onChange={(value) => patch({ chunkPauseMax: value })}
+									/>
+								</Grid>
+								<Checkbox
+									label={t({
+										fa: "تبادل با پست‌های برتر هشتگ هم انجام شود",
+										en: "Include top posts from hashtags",
+									})}
+									checked={form.includeTopPosts}
+									onChange={(event) =>
+										patch({ includeTopPosts: event.target.checked })
+									}
+								/>
+								<Field
+									label={t({ fa: "پاسخ‌های آماده", en: "Reply templates" })}
+									hint={t({
+										fa: "هر خط یک مورد؛ برای پاسخ به کامنت‌های لایک‌شده استفاده می‌شود.",
+										en: "One per line; used when replying to liked comments.",
+									})}
+								>
+									<Textarea
+										value={form.replies}
+										onChange={(event) => patch({ replies: event.target.value })}
+									/>
+								</Field>
+							</Stack>
+						</CardBody>
+					</Card>
+				) : null}
+
+				<Card>
+					<CardHeader
+						title={t({ fa: "بودجه روزانه", en: "Daily budget" })}
+						description={t({
+							fa: "حداکثر اقداماتی که زمان‌بند در طول روز پخش می‌کند.",
+							en: "Maximum actions spread across the day by the scheduler.",
+						})}
+					/>
+					<CardBody>
+						<Box
+							sx={{
+								display: "grid",
+								gap: 2,
+								gridTemplateColumns: {
+									xs: "1fr",
+									sm: "repeat(3, minmax(0, 1fr))",
+									lg: "repeat(6, minmax(0, 1fr))",
+								},
+							}}
+						>
+							<NumberField
+								label={t({ fa: "اجرا در روز", en: "Runs per day" })}
+								value={form.runsPerDay}
+								max={96}
+								onChange={(value) => patch({ runsPerDay: value })}
+							/>
+							<NumberField
+								label={t({ fa: "پسند در روز", en: "Likes / day" })}
+								value={form.likesPerDay}
+								max={2000}
+								onChange={(value) => patch({ likesPerDay: value })}
+							/>
+							<NumberField
+								label={t({ fa: "دنبال‌کردن در روز", en: "Follows / day" })}
+								value={form.followsPerDay}
+								max={1000}
+								onChange={(value) => patch({ followsPerDay: value })}
+							/>
+							<NumberField
+								label={t({
+									fa: "لغو دنبال‌کردن در روز",
+									en: "Unfollows / day",
+								})}
+								value={form.unfollowsPerDay}
+								max={1000}
+								onChange={(value) => patch({ unfollowsPerDay: value })}
+							/>
+							<NumberField
+								label={t({ fa: "نظر در روز", en: "Comments / day" })}
+								value={form.commentsPerDay}
+								max={500}
+								onChange={(value) => patch({ commentsPerDay: value })}
+							/>
+							<NumberField
+								label={t({ fa: "استوری در روز", en: "Stories / day" })}
+								value={form.storiesPerDay}
+								max={500}
+								onChange={(value) => patch({ storiesPerDay: value })}
+							/>
+						</Box>
+					</CardBody>
+				</Card>
+
+				<Card>
+					<CardHeader
+						title={t({ fa: "رفتار هر اجرا", en: "Per-run behaviour" })}
+					/>
+					<CardBody>
+						<Grid columns={3}>
+							<NumberField
+								label={t({
+									fa: "تعامل در هر اجرا",
+									en: "Interactions per run",
+								})}
+								value={form.interactionsPerRun}
+								min={1}
+								max={500}
+								onChange={(value) => patch({ interactionsPerRun: value })}
+							/>
+							<NumberField
+								label={t({ fa: "درصد دنبال‌کردن", en: "Follow percentage" })}
+								hint={t({
+									fa: "درصد پست‌های بازدیدشده برای دنبال کردن",
+									en: "% of visited posts to follow",
+								})}
+								value={form.followPercentage}
+								max={100}
+								onChange={(value) => patch({ followPercentage: value })}
+							/>
+							<NumberField
+								label={t({ fa: "درصد نظر", en: "Comment percentage" })}
+								hint={t({
+									fa: "درصد پست‌های بازدیدشده برای نظر دادن",
+									en: "% of visited posts to comment",
+								})}
+								value={form.commentPercentage}
+								max={100}
+								onChange={(value) => patch({ commentPercentage: value })}
+							/>
+							<Box sx={{ gridColumn: { sm: "span 2", lg: "span 3" } }}>
+								<Field
+									label={t({ fa: "قالب‌های نظر", en: "Comment templates" })}
+									hint={t({
+										fa: "هر خط یک مورد. InstaPy به‌صورت تصادفی انتخاب می‌کند.",
+										en: "One per line. InstaPy picks randomly.",
+									})}
+								>
+									<Textarea
+										value={form.comments}
+										onChange={(event) =>
+											patch({ comments: event.target.value })
+										}
+									/>
+								</Field>
+							</Box>
+						</Grid>
+					</CardBody>
+				</Card>
+
+				<Card>
+					<CardHeader
+						title={t({ fa: "فیلترها", en: "Filters" })}
+						description={t({
+							fa: "فیلترهای کیفیت مخاطب و ایمنی.",
+							en: "Audience quality and safety filters.",
+						})}
+					/>
+					<CardBody>
+						<Grid columns={3}>
+							<Field
+								label={t({ fa: "حداقل دنبال‌کننده", en: "Min followers" })}
+								hint={t({
+									fa: "برای بدون محدودیت خالی بگذارید",
+									en: "Leave empty for no limit",
+								})}
+							>
+								<Input
+									type="number"
+									value={form.minFollowers}
+									onChange={(event) =>
+										patch({ minFollowers: event.target.value })
+									}
+								/>
+							</Field>
+							<Field
+								label={t({ fa: "حداکثر دنبال‌کننده", en: "Max followers" })}
+							>
+								<Input
+									type="number"
+									value={form.maxFollowers}
+									onChange={(event) =>
+										patch({ maxFollowers: event.target.value })
+									}
+								/>
+							</Field>
+							<Field label={t({ fa: "حداقل دنبال‌شده", en: "Min following" })}>
+								<Input
+									type="number"
+									value={form.minFollowing}
+									onChange={(event) =>
+										patch({ minFollowing: event.target.value })
+									}
+								/>
+							</Field>
+							<Field label={t({ fa: "حداکثر دنبال‌شده", en: "Max following" })}>
+								<Input
+									type="number"
+									value={form.maxFollowing}
+									onChange={(event) =>
+										patch({ maxFollowing: event.target.value })
+									}
+								/>
+							</Field>
+							<Field
+								label={t({
+									fa: "حداکثر اختلاف دنبال‌شده و دنبال‌کننده",
+									en: "Max follower/following difference",
+								})}
+								hint={t({
+									fa: "فقط حساب‌هایی فالو می‌شوند که اختلاف دنبال‌شده و دنبال‌کننده‌شان از این عدد بیشتر نباشد. برای غیرفعال‌کردن خالی بگذارید.",
+									en: "Only follow accounts whose follower and following counts differ by at most this. Leave empty to disable.",
+								})}
+							>
+								<Input
+									type="number"
+									value={form.maxFollowDifference}
+									onChange={(event) =>
+										patch({ maxFollowDifference: event.target.value })
+									}
+									placeholder="300"
+								/>
+							</Field>
+							<Field
+								label={t({
+									fa: "حداکثر عمر پست (روز)",
+									en: "Max post age (days)",
+								})}
+							>
+								<Input
+									type="number"
+									value={form.maxPostAgeDays}
+									onChange={(event) =>
+										patch({ maxPostAgeDays: event.target.value })
+									}
+								/>
+							</Field>
+							<Field
+								label={t({ fa: "هشتگ‌های مسدود", en: "Blacklisted tags" })}
+								hint={t({
+									fa: "هر خط یک مورد، هرگز پسندیده نمی‌شود",
+									en: "One per line, never liked",
+								})}
+							>
+								<Textarea
+									dir="ltr"
+									value={form.blacklistTags}
+									onChange={(event) =>
+										patch({ blacklistTags: event.target.value })
+									}
+								/>
+							</Field>
+							<Field
+								label={t({
+									fa: "کاربران نادیده‌گرفته‌شده",
+									en: "Ignored users",
+								})}
+								hint={t({ fa: "هر خط یک مورد", en: "One per line" })}
+							>
+								<Textarea
+									dir="ltr"
+									value={form.ignoreUsers}
+									onChange={(event) =>
+										patch({ ignoreUsers: event.target.value })
+									}
+								/>
+							</Field>
+							<Field
+								label={t({ fa: "هرگز شامل نشود", en: "Never include" })}
+								hint={t({
+									fa: "دوستانی که هرگز با آن‌ها تعامل نشود",
+									en: "Friends to never interact with",
+								})}
+							>
+								<Textarea
+									dir="ltr"
+									value={form.dontIncludeUsers}
+									onChange={(event) =>
+										patch({ dontIncludeUsers: event.target.value })
+									}
+								/>
+							</Field>
+							<Field
+								label={t({
+									fa: "کاربران برای تعامل",
+									en: "Interact-with users",
+								})}
+								hint={t({
+									fa: "در فعالیت «تعامل با کاربران» استفاده می‌شود",
+									en: "Used by the 'interact by users' activity",
+								})}
+							>
+								<Textarea
+									dir="ltr"
+									value={form.interactUsers}
+									onChange={(event) =>
+										patch({ interactUsers: event.target.value })
+									}
+								/>
+							</Field>
+						</Grid>
+					</CardBody>
+				</Card>
+
+				<Card>
+					<CardHeader
+						title={t({ fa: "زمان‌بندی و سرعت", en: "Schedule & pacing" })}
+						description={t({
+							fa: "چه زمانی ورکر می‌تواند اجرا شود و با چه سرعتی.",
+							en: "When the worker may run and how fast.",
+						})}
+					/>
+					<CardBody>
+						<Stack spacing={2}>
+							<Grid columns={4}>
+								<NumberField
+									label={t({ fa: "ساعت شروع", en: "Start hour" })}
+									value={form.workingHoursStart}
+									max={23}
+									onChange={(value) => patch({ workingHoursStart: value })}
+								/>
+								<NumberField
+									label={t({ fa: "ساعت پایان", en: "End hour" })}
+									value={form.workingHoursEnd}
+									max={23}
+									onChange={(value) => patch({ workingHoursEnd: value })}
+								/>
+								<NumberField
+									label={t({
+										fa: "حداقل تأخیر (ثانیه)",
+										en: "Min delay (sec)",
+									})}
+									value={form.actionDelayMinSec}
+									min={1}
+									max={600}
+									onChange={(value) => patch({ actionDelayMinSec: value })}
+								/>
+								<NumberField
+									label={t({
+										fa: "حداکثر تأخیر (ثانیه)",
+										en: "Max delay (sec)",
+									})}
+									value={form.actionDelayMaxSec}
+									min={1}
+									max={600}
+									onChange={(value) => patch({ actionDelayMaxSec: value })}
+								/>
+							</Grid>
+							<Field
+								label={t({ fa: "منطقه زمانی", en: "Timezone" })}
+								hint={t({
+									fa: "منطقه زمانی IANA، مثلاً Europe/Berlin یا Asia/Tehran",
+									en: "IANA timezone, e.g. Europe/Berlin or Asia/Tehran",
+								})}
+							>
+								<Input
+									dir="ltr"
+									value={form.timezone}
+									onChange={(event) => patch({ timezone: event.target.value })}
+								/>
+							</Field>
+							<Box>
+								<Typography
+									variant="caption"
+									sx={{
+										display: "block",
+										mb: 1,
+										fontWeight: 650,
+										color: "text.secondary",
+									}}
+								>
+									{t({ fa: "روزهای فعال", en: "Active days" })}
+								</Typography>
+								<Stack direction="row" spacing={1} sx={{ flexWrap: "wrap" }}>
+									{weekdayLabels.map((day, index) => (
+										<Checkbox
+											key={day}
+											label={day}
+											checked={form.daysOfWeek.includes(index)}
+											onChange={(event) => {
+												const next = event.target.checked
+													? [...form.daysOfWeek, index]
+													: form.daysOfWeek.filter((value) => value !== index);
+												patch({
+													daysOfWeek: Array.from(new Set(next)).sort(),
+												});
+											}}
+										/>
+									))}
+								</Stack>
+							</Box>
+							<Typography variant="caption" color="text.secondary">
+								{t(
+									{ fa: "آخرین ذخیره {date}", en: "Last saved {date}" },
+									{ date: formatDateTime(settings.updatedAt, lang, timeZone) },
+								)}
+							</Typography>
+						</Stack>
+					</CardBody>
+				</Card>
+
+				<Box sx={{ display: "flex", justifyContent: "flex-end" }}>
+					<Button type="submit" loading={pending}>
+						{t({ fa: "ذخیره تنظیمات", en: "Save settings" })}
+					</Button>
+				</Box>
+			</PageStack>
 		</form>
 	);
 }

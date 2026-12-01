@@ -38,6 +38,31 @@ from .xpath import read_xpath
 # the code into the browser window.
 _security_code_provider = None
 
+# Optional callback used by an external runner to ask InstaPy to abandon a
+# login (for example because the user pressed "Stop" in the dashboard). It
+# takes no arguments and returns True when the login should be aborted.
+_abort_provider = None
+
+
+class LoginAborted(Exception):
+    """Raised when an external runner asks to stop an in-flight login."""
+
+
+def set_abort_provider(provider):
+    """Register (or clear, with ``None``) the login-abort callback."""
+    global _abort_provider
+    _abort_provider = provider
+
+
+def _abort_requested():
+    if _abort_provider is None:
+        return False
+    try:
+        return bool(_abort_provider())
+    except Exception:  # noqa: BLE001 - never break login on a bad callback
+        return False
+
+
 # Set while waiting for the login outcome when Instagram shows a check a
 # headless browser cannot complete on its own (e.g. a reCAPTCHA). The runner
 # reads it with `consume_login_challenge()` and reports it to the dashboard.
@@ -763,8 +788,12 @@ def fill_login_field(browser, xpath, value, logger, attempts=3):
     return False
 
 
-def _login_outcome_visible(browser):
-    """Return True once Instagram shows a definite login result."""
+def _login_outcome_visible(browser, needs_code=None):
+    """Return True once Instagram shows a definite login result.
+
+    ``needs_code`` lets the caller reuse an already-computed verification
+    check so every probe does not re-scan the page.
+    """
     try:
         current_url = browser.current_url
     except WebDriverException:
@@ -772,7 +801,9 @@ def _login_outcome_visible(browser):
 
     # A code prompt is not a final result; wait until the code is accepted
     # (or rejected) before handing control back to the caller.
-    if _needs_manual_verification(browser):
+    if needs_code is None:
+        needs_code = _needs_manual_verification(browser)
+    if needs_code:
         return False
 
     if "two_factor" in current_url or "/accounts/onetap" in current_url:
@@ -808,6 +839,14 @@ def _login_outcome_visible(browser):
     return False
 
 
+def _set_implicit_wait(browser, seconds):
+    """Best-effort implicit-wait change (never break the login on failure)."""
+    try:
+        browser.implicitly_wait(seconds)
+    except WebDriverException:
+        pass
+
+
 def wait_for_login_outcome(browser, logger, timeout=300):
     """Wait until the login request has produced a visible outcome.
 
@@ -831,80 +870,103 @@ def wait_for_login_outcome(browser, logger, timeout=300):
     debug_dir = os.getenv("INSTAPY_DEBUG_LOGIN")
     next_debug_at = time.monotonic() + 20
 
-    while time.monotonic() < deadline:
-        if _login_outcome_visible(browser):
-            return True
+    # Every probe below uses XPath lookups for elements that are usually
+    # absent (a code box, a nav bar, an error alert). Selenium's implicit wait
+    # makes each of those misses block for the full timeout, which is what
+    # made the code prompt take ~1 minute and the post-code confirmation ~1.5
+    # minutes to notice. With an instant implicit wait the loop can react
+    # within a second; the explicit waits in the rest of the login still
+    # cover genuinely slow renders.
+    _set_implicit_wait(browser, 0)
+    try:
+        while time.monotonic() < deadline:
+            if _abort_requested():
+                logger.info("- Login canceled by the user")
+                raise LoginAborted()
 
-        security_check = _needs_security_check(browser)
-        if security_check is not None:
-            _login_challenge = security_check
-            logger.warning(
-                "- Instagram is showing a security check (%s) that a headless "
-                "browser cannot solve. Stopping the login attempt so the "
-                "dashboard can ask for it to be handled.",
-                security_check,
-            )
-            return True
+            needs_code = _needs_manual_verification(browser)
+            if _login_outcome_visible(browser, needs_code):
+                return True
 
-        if _needs_manual_verification(browser):
-            if _is_validating_code(browser):
-                # Instagram is still checking the last code. Wait for the
-                # result instead of asking the dashboard for another one.
-                sleep(1)
-                continue
+            security_check = _needs_security_check(browser)
+            if security_check is not None:
+                _login_challenge = security_check
+                logger.warning(
+                    "- Instagram is showing a security check (%s) that a "
+                    "headless browser cannot solve. Stopping the login attempt "
+                    "so the dashboard can ask for it to be handled.",
+                    security_check,
+                )
+                return True
 
-            if not notice_shown:
-                notice_shown = True
-                if _security_code_provider is not None:
-                    logger.info(
-                        "- Instagram requires a verification code; asking the "
-                        "dashboard for it..."
-                    )
-                else:
-                    logger.info(
-                        "- Instagram requires a verification code. Enter the code "
-                        "in the browser window; waiting up to {} seconds...".format(
-                            timeout
+            if needs_code:
+                if _is_validating_code(browser):
+                    # Instagram is still checking the last code. Wait for the
+                    # result instead of asking the dashboard for another one.
+                    sleep(1)
+                    continue
+
+                if not notice_shown:
+                    notice_shown = True
+                    if _security_code_provider is not None:
+                        logger.info(
+                            "- Instagram requires a verification code; asking "
+                            "the dashboard for it..."
                         )
-                    )
-                # Capture the page once so an unrecognised code layout can be
-                # diagnosed from the logs.
-                if debug_dir:
-                    _dump_login_debug(
-                        browser, logger, debug_dir, label="code-prompt"
-                    )
-
-            if _security_code_provider is not None and time.monotonic() >= next_code_at:
-                if pending_code is None:
-                    try:
-                        pending_code = _security_code_provider()
-                    except Exception as exc:  # noqa: BLE001 - report and fail
-                        logger.warning(
-                            "- Verification code was not provided: {}".format(exc)
+                    else:
+                        logger.info(
+                            "- Instagram requires a verification code. Enter "
+                            "the code in the browser window; waiting up to "
+                            "{} seconds...".format(timeout)
                         )
-                        return False
+                    # Capture the page once so an unrecognised code layout can
+                    # be diagnosed from the logs.
+                    if debug_dir:
+                        _dump_login_debug(
+                            browser, logger, debug_dir, label="code-prompt"
+                        )
 
-                    if not pending_code:
-                        logger.warning("- No verification code was provided")
-                        return False
+                if (
+                    _security_code_provider is not None
+                    and time.monotonic() >= next_code_at
+                ):
+                    if pending_code is None:
+                        try:
+                            pending_code = _security_code_provider()
+                        except Exception as exc:  # noqa: BLE001 - report and fail
+                            logger.warning(
+                                "- Verification code was not provided: "
+                                "{}".format(exc)
+                            )
+                            return False
 
-                if submit_security_code(browser, pending_code, logger, debug_dir):
-                    logger.info("- Verification code submitted")
-                    pending_code = None
-                    # The user needed time to fetch the code, so give Instagram
-                    # a fresh window to answer before calling it a failure.
-                    deadline = time.monotonic() + timeout
-                    next_code_at = time.monotonic() + 10
-                else:
-                    # Keep the code and retry shortly; the form may still be
-                    # rendering instead of the code being wrong.
-                    next_code_at = time.monotonic() + 3
+                        if not pending_code:
+                            logger.warning("- No verification code was provided")
+                            return False
 
-        if debug_dir and time.monotonic() >= next_debug_at:
-            next_debug_at = time.monotonic() + 20
-            _dump_login_debug(browser, logger, debug_dir)
+                    if submit_security_code(
+                        browser, pending_code, logger, debug_dir
+                    ):
+                        logger.info("- Verification code submitted")
+                        pending_code = None
+                        # The user needed time to fetch the code, so give
+                        # Instagram a fresh window to answer before calling it
+                        # a failure.
+                        deadline = time.monotonic() + timeout
+                        next_code_at = time.monotonic() + 10
+                    else:
+                        # Keep the code and retry shortly; the form may still
+                        # be rendering instead of the code being wrong.
+                        next_code_at = time.monotonic() + 3
 
-        sleep(1)
+            if debug_dir and time.monotonic() >= next_debug_at:
+                next_debug_at = time.monotonic() + 20
+                _dump_login_debug(browser, logger, debug_dir)
+
+            sleep(1)
+    finally:
+        # Restore a sane wait for the rest of InstaPy's automation.
+        _set_implicit_wait(browser, 1)
 
     logger.warning(
         "- Instagram did not confirm the login within {} seconds".format(timeout)
@@ -1295,7 +1357,7 @@ def login_user(
         browser.get(ig_homepage)
 
     # wait until page fully load
-    explicit_wait(browser, "PFL", [], logger, 5)
+    explicit_wait(browser, "PFL", [], logger, 2)
 
     # Check if user is logged-in (If there's two 'nav' elements)
     try:
@@ -1337,7 +1399,7 @@ def dismiss_get_app_offer(browser, logger):
 
     # wait a bit and see if the 'Get App' offer rises up
     offer_loaded = explicit_wait(
-        browser, "VOEL", [offer_elem, "XPath"], logger, 5, False
+        browser, "VOEL", [offer_elem, "XPath"], logger, 1, False
     )
 
     if offer_loaded:
@@ -1354,7 +1416,7 @@ def dismiss_notification_offer(browser, logger):
 
     # wait a bit and see if the 'Turn on Notifications' offer rises up
     offer_loaded = explicit_wait(
-        browser, "VOEL", [offer_elem_loc, "XPath"], logger, 4, False
+        browser, "VOEL", [offer_elem_loc, "XPath"], logger, 1, False
     )
 
     if offer_loaded:
@@ -1369,7 +1431,7 @@ def dismiss_save_information(browser, logger):
     dismiss_elem_loc = read_xpath(dismiss_save_information.__name__, "dismiss_elem_loc")
 
     offer_loaded = explicit_wait(
-        browser, "VOEL", [offer_elem_loc, "XPath"], logger, 4, False
+        browser, "VOEL", [offer_elem_loc, "XPath"], logger, 1, False
     )
 
     if offer_loaded:
@@ -1407,8 +1469,10 @@ def two_factor_authentication(browser, logger, security_codes):
     Returns: None
     """
 
-    # Wait until page is loaded after user and password were introduced
-    sleep(random.randint(3, 5))
+    # Wait until page is loaded after user and password were introduced. The
+    # login outcome was already confirmed by `wait_for_login_outcome`, so a
+    # long fixed sleep here only delayed the dashboard's success state.
+    sleep(0.5)
 
     if "two_factor" in browser.current_url:
 
@@ -1479,7 +1543,7 @@ def accept_igcookie_dialogue(browser, logger):
     offer_elem_loc = read_xpath(accept_igcookie_dialogue.__name__, "accept_button")
 
     offer_loaded = explicit_wait(
-        browser, "VOEL", [offer_elem_loc, "XPath"], logger, 4, False
+        browser, "VOEL", [offer_elem_loc, "XPath"], logger, 1, False
     )
 
     if offer_loaded:

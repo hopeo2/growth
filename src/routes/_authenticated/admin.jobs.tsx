@@ -1,3 +1,6 @@
+import LinearProgress from "@mui/material/LinearProgress";
+import Stack from "@mui/material/Stack";
+import Typography from "@mui/material/Typography";
 import { createFileRoute } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 
@@ -7,12 +10,16 @@ import {
 	Button,
 	Card,
 	CardHeader,
+	DataTable,
 	EmptyState,
 	PageHeader,
+	PageStack,
 } from "@/components/ui";
 import { forceJobActionFn, listAllJobsFn } from "@/functions/admin.functions";
 import { jobTypeText, statusText } from "@/lib/i18n";
 import { useI18n } from "@/lib/i18n-react";
+import { useNow } from "@/lib/now-react";
+import { useTimeZone } from "@/lib/timezone-react";
 import { useMutationAction } from "@/lib/use-mutation";
 import { formatDateTime, relativeTime } from "@/lib/utils";
 
@@ -26,9 +33,11 @@ function AdminJobsPage() {
 	const forceAction = useServerFn(forceJobActionFn);
 	const { pending, error, run } = useMutationAction();
 	const { t, lang } = useI18n();
+	const { timeZone } = useTimeZone();
+	const now = useNow();
 
 	return (
-		<div className="space-y-6">
+		<PageStack>
 			<PageHeader
 				title={t("nav.jobs")}
 				description={t({
@@ -46,110 +55,158 @@ function AdminJobsPage() {
 						{ count: jobs.length },
 					)}
 				/>
-				{jobs.length === 0 ? (
-					<EmptyState
-						title={t({ fa: "صف خالی است", en: "Queue is empty" })}
-						description={t({
-							fa: "کارها زمانی ظاهر می‌شوند که کاربران اجرا را در صف بگذارند یا زمان‌بند فعال شود.",
-							en: "Jobs appear when users enqueue runs or the scheduler fires.",
-						})}
-					/>
-				) : (
-					<div className="overflow-x-auto">
-						<table className="w-full text-sm">
-							<thead>
-								<tr className="border-b border-zinc-100 text-start text-xs uppercase text-zinc-400">
-									<th className="px-5 py-3 font-medium">
-										{t({ fa: "نوع", en: "Type" })}
-									</th>
-									<th className="px-5 py-3 font-medium">
-										{t({ fa: "وضعیت", en: "Status" })}
-									</th>
-									<th className="px-5 py-3 font-medium">
-										{t({ fa: "پیشرفت", en: "Progress" })}
-									</th>
-									<th className="px-5 py-3 font-medium">
-										{t({ fa: "تلاش‌ها", en: "Attempts" })}
-									</th>
-									<th className="px-5 py-3 font-medium">
-										{t({ fa: "ایجاد", en: "Created" })}
-									</th>
-									<th className="px-5 py-3 font-medium">
-										{t({ fa: "ورکر", en: "Worker" })}
-									</th>
-									<th className="px-5 py-3 text-end font-medium">
-										{t({ fa: "اقدامات", en: "Actions" })}
-									</th>
-								</tr>
-							</thead>
-							<tbody className="divide-y divide-zinc-100">
-								{jobs.map((job) => (
-									<tr key={job.id}>
-										<td className="px-5 py-3 text-zinc-800">
-											{t(jobTypeText(job.type))}
-											{job.error ? (
-												<p className="max-w-xs truncate text-xs text-red-600">
-													{job.error}
-												</p>
-											) : null}
-										</td>
-										<td className="px-5 py-3">
-											<Badge variant={job.status}>
-												{t(statusText(job.status))}
-											</Badge>
-										</td>
-										<td className="px-5 py-3 text-zinc-600">{job.progress}%</td>
-										<td className="px-5 py-3 text-zinc-600">
-											{job.attempts}/{job.maxAttempts}
-										</td>
-										<td className="px-5 py-3 text-zinc-500">
-											{relativeTime(job.createdAt, lang)}
-											<span className="block text-xs text-zinc-400">
-												{formatDateTime(job.createdAt, lang)}
-											</span>
-										</td>
-										<td className="px-5 py-3 text-zinc-500">
-											{job.lockedBy ?? "—"}
-										</td>
-										<td className="px-5 py-3">
-											<div className="flex justify-end gap-2">
-												<Button
-													size="sm"
-													variant="outline"
-													disabled={pending}
-													onClick={() =>
-														run(() =>
-															forceAction({
-																data: { jobId: job.id, action: "retry" },
-															}),
-														)
-													}
-												>
-													{t("common.retry")}
-												</Button>
-												<Button
-													size="sm"
-													variant="ghost"
-													disabled={pending}
-													onClick={() =>
-														run(() =>
-															forceAction({
-																data: { jobId: job.id, action: "cancel" },
-															}),
-														)
-													}
-												>
-													{t("common.cancel")}
-												</Button>
-											</div>
-										</td>
-									</tr>
-								))}
-							</tbody>
-						</table>
-					</div>
-				)}
+				<DataTable
+					rows={jobs}
+					getRowKey={(job) => job.id}
+					empty={
+						<EmptyState
+							title={t({ fa: "صف خالی است", en: "Queue is empty" })}
+							description={t({
+								fa: "کارها زمانی ظاهر می‌شوند که کاربران اجرا را در صف بگذارند یا زمان‌بند فعال شود.",
+								en: "Jobs appear when users enqueue runs or the scheduler fires.",
+							})}
+						/>
+					}
+					columns={[
+						{
+							key: "type",
+							header: t({ fa: "نوع", en: "Type" }),
+							render: (job) => (
+								<Stack spacing={0.5} sx={{ maxWidth: 260 }}>
+									<Typography variant="body2" sx={{ fontWeight: 600 }}>
+										{t(jobTypeText(job.type))}
+									</Typography>
+									<Typography
+										variant="caption"
+										color="text.secondary"
+										dir="ltr"
+									>
+										{job.id}
+									</Typography>
+									{job.error ? (
+										<Typography
+											variant="caption"
+											component="pre"
+											sx={{
+												color: "error.main",
+												whiteSpace: "pre-wrap",
+												wordBreak: "break-word",
+												fontFamily: "monospace",
+											}}
+										>
+											{job.error}
+										</Typography>
+									) : null}
+								</Stack>
+							),
+						},
+						{
+							key: "status",
+							header: t({ fa: "وضعیت", en: "Status" }),
+							render: (job) => (
+								<Badge variant={job.status}>{t(statusText(job.status))}</Badge>
+							),
+						},
+						{
+							key: "progress",
+							header: t({ fa: "پیشرفت", en: "Progress" }),
+							width: 130,
+							render: (job) => (
+								<Stack spacing={0.5} sx={{ minWidth: 100 }}>
+									<LinearProgress
+										variant={
+											(job.status === "running" || job.status === "queued") &&
+											job.progress === 0
+												? "indeterminate"
+												: "determinate"
+										}
+										value={job.progress}
+										color={
+											job.status === "failed"
+												? "error"
+												: job.status === "succeeded"
+													? "success"
+													: "primary"
+										}
+									/>
+									<Typography variant="caption" color="text.secondary">
+										{job.progress}%
+									</Typography>
+								</Stack>
+							),
+						},
+						{
+							key: "attempts",
+							header: t({ fa: "تلاش‌ها", en: "Attempts" }),
+							render: (job) => `${job.attempts}/${job.maxAttempts}`,
+						},
+						{
+							key: "created",
+							header: t({ fa: "ایجاد", en: "Created" }),
+							render: (job) => (
+								<Stack spacing={0.25}>
+									<Typography variant="body2" color="text.secondary">
+										{relativeTime(job.createdAt, lang, now)}
+									</Typography>
+									<Typography variant="caption" color="text.secondary">
+										{formatDateTime(job.createdAt, lang, timeZone)}
+									</Typography>
+								</Stack>
+							),
+						},
+						{
+							key: "worker",
+							header: t({ fa: "ورکر", en: "Worker" }),
+							render: (job) => (
+								<Typography variant="caption" color="text.secondary">
+									{job.lockedBy ?? "—"}
+								</Typography>
+							),
+						},
+						{
+							key: "actions",
+							header: t({ fa: "اقدامات", en: "Actions" }),
+							align: "right",
+							render: (job) => (
+								<Stack
+									direction="row"
+									spacing={1}
+									sx={{ justifyContent: "flex-end" }}
+								>
+									<Button
+										size="sm"
+										variant="outline"
+										disabled={pending}
+										onClick={() =>
+											run(() =>
+												forceAction({
+													data: { jobId: job.id, action: "retry" },
+												}),
+											)
+										}
+									>
+										{t("common.retry")}
+									</Button>
+									<Button
+										size="sm"
+										variant="ghost"
+										disabled={pending}
+										onClick={() =>
+											run(() =>
+												forceAction({
+													data: { jobId: job.id, action: "cancel" },
+												}),
+											)
+										}
+									>
+										{t("common.cancel")}
+									</Button>
+								</Stack>
+							),
+						},
+					]}
+				/>
 			</Card>
-		</div>
+		</PageStack>
 	);
 }

@@ -1,13 +1,10 @@
 
-@import "tailwindcss";
-
 * {
   box-sizing: border-box;
 }
 
 html,
-body,
-#app {
+body {
   min-height: 100%;
 }
 

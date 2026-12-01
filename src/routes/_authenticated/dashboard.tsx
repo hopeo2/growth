@@ -1,23 +1,45 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import Avatar from "@mui/material/Avatar";
+import Box from "@mui/material/Box";
+import Stack from "@mui/material/Stack";
+import Typography from "@mui/material/Typography";
+import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
+import { useEffect } from "react";
 
 import { type SeriesDef, TrendChart } from "@/components/charts";
+import { InlineLoader } from "@/components/loading";
 import {
 	Badge,
+	Button,
 	Card,
 	CardBody,
 	CardHeader,
 	EmptyState,
 	PageHeader,
-	Spinner,
+	PageStack,
 	StatCard,
+	StatGrid,
 } from "@/components/ui";
 import { getDashboardFn } from "@/functions/analytics.functions";
 import { actionText, jobTypeText, statusText } from "@/lib/i18n";
 import { useI18n } from "@/lib/i18n-react";
+import { useNow } from "@/lib/now-react";
+import { useTimeZone } from "@/lib/timezone-react";
 import { formatDateTime, formatNumber, relativeTime } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/dashboard")({
-	loader: () => getDashboardFn(),
+	validateSearch: (search: Record<string, unknown>): { logPage?: number } => ({
+		logPage:
+			typeof search.logPage === "number" &&
+			Number.isFinite(search.logPage) &&
+			search.logPage > 0
+				? Math.floor(search.logPage)
+				: undefined,
+	}),
+	loaderDeps: ({ search }) => ({ logPage: search.logPage ?? 1 }),
+	loader: ({ deps }) =>
+		getDashboardFn({
+			data: { logPage: deps.logPage, logPageSize: 10 },
+		}),
 	component: DashboardPage,
 });
 
@@ -35,16 +57,49 @@ const ACTION_VARIANT: Record<string, string> = {
 
 function DashboardPage() {
 	const data = Route.useLoaderData();
+	const router = useRouter();
 	const { t, lang } = useI18n();
+	const { timeZone } = useTimeZone();
+	const now = useNow();
 	const points = data.series.map((day) => ({
 		label: day.day.slice(5),
 		likes: day.likes,
 		follows: day.follows,
 		comments: day.comments,
 	}));
-	const activeAccounts = data.accounts.filter(
-		(account) => account.status === "active",
+	const growthAccounts = data.accounts.filter(
+		(account) => account.growthEnabled,
 	).length;
+	const hasActiveJobs = data.activeJobs.length > 0;
+	const totalLogPages = Math.max(
+		1,
+		Math.ceil(data.recentLogsTotal / data.recentLogsPageSize),
+	);
+
+	// Keep the dashboard live: worker progress, activity and follower counts
+	// change while the page is open. Poll faster while a job is active and use
+	// a gentle interval otherwise, so scheduled runs still show up without
+	// pressing "Run growth" first.
+	useEffect(() => {
+		const refresh = () => {
+			if (document.visibilityState === "visible") void router.invalidate();
+		};
+		const timer = window.setInterval(refresh, hasActiveJobs ? 3000 : 15000);
+		window.addEventListener("focus", refresh);
+		document.addEventListener("visibilitychange", refresh);
+		return () => {
+			window.clearInterval(timer);
+			window.removeEventListener("focus", refresh);
+			document.removeEventListener("visibilitychange", refresh);
+		};
+	}, [hasActiveJobs, router]);
+
+	const goToLogPage = (page: number) => {
+		void router.navigate({
+			to: "/dashboard",
+			search: { logPage: Math.min(Math.max(page, 1), totalLogPages) },
+		});
+	};
 
 	const series: SeriesDef[] = [
 		{ key: "likes", label: t({ fa: "پسندها", en: "Likes" }), color: "#ec4899" },
@@ -61,7 +116,7 @@ function DashboardPage() {
 	];
 
 	return (
-		<div className="space-y-6">
+		<PageStack>
 			<PageHeader
 				title={t("nav.dashboard")}
 				description={t({
@@ -69,22 +124,19 @@ function DashboardPage() {
 					en: "Growth, activity and account status at a glance.",
 				})}
 				action={
-					<Link
-						to="/accounts"
-						className="rounded-lg bg-indigo-600 px-3.5 py-2 text-sm font-medium text-white hover:bg-indigo-500"
-					>
+					<Button onClick={() => router.navigate({ to: "/accounts" })}>
 						{t({ fa: "افزودن حساب", en: "Add account" })}
-					</Link>
+					</Button>
 				}
 			/>
 
-			<div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+			<StatGrid>
 				<StatCard
 					label={t("nav.accounts")}
 					value={data.accounts.length}
 					hint={t(
-						{ fa: "{count} فعال", en: "{count} active" },
-						{ count: activeAccounts },
+						{ fa: "{count} با رشد فعال", en: "{count} with growth on" },
+						{ count: growthAccounts },
 					)}
 					icon="👤"
 					tone="indigo"
@@ -118,10 +170,16 @@ function DashboardPage() {
 					icon="❤️"
 					tone="amber"
 				/>
-			</div>
+			</StatGrid>
 
-			<div className="grid gap-6 lg:grid-cols-3">
-				<Card className="lg:col-span-2">
+			<Box
+				sx={{
+					display: "grid",
+					gap: 3,
+					gridTemplateColumns: { xs: "1fr", lg: "repeat(3, minmax(0, 1fr))" },
+				}}
+			>
+				<Card sx={{ gridColumn: { lg: "span 2" } }}>
 					<CardHeader
 						title={t({
 							fa: "تعاملات — ۱۴ روز اخیر",
@@ -149,68 +207,263 @@ function DashboardPage() {
 					</CardBody>
 				</Card>
 
-				<div className="space-y-6">
+				<Stack spacing={3}>
 					<Card>
 						<CardHeader title={t({ fa: "کارهای فعال", en: "Active jobs" })} />
-						<CardBody className="space-y-3">
+						<CardBody>
 							{data.activeJobs.length === 0 ? (
-								<p className="text-sm text-zinc-500">
+								<Typography variant="body2" color="text.secondary">
 									{t({
 										fa: "کاری در صف یا در حال اجرا نیست.",
 										en: "No queued or running jobs.",
 									})}
-								</p>
+								</Typography>
 							) : (
-								data.activeJobs.slice(0, 5).map((job) => (
-									<div
-										key={job.id}
-										className="flex items-center justify-between gap-3 text-sm"
-									>
-										<div className="min-w-0">
-											<p className="truncate font-medium text-zinc-800">
-												{t(jobTypeText(job.type))}
-											</p>
-											<p className="text-xs text-zinc-500">
-												{relativeTime(job.createdAt, lang)}
-											</p>
-										</div>
-										<div className="flex items-center gap-2">
-											{job.status === "running" ? (
-												<Spinner className="size-3.5" />
-											) : null}
-											<Badge variant={job.status}>
-												{t(statusText(job.status))}
-											</Badge>
-										</div>
-									</div>
-								))
+								<Stack spacing={1.75}>
+									{data.activeJobs.slice(0, 5).map((job) => (
+										<Stack
+											key={job.id}
+											direction="row"
+											spacing={1.5}
+											sx={{
+												alignItems: "center",
+												justifyContent: "space-between",
+											}}
+										>
+											<Box sx={{ minWidth: 0 }}>
+												<Typography
+													variant="body2"
+													noWrap
+													sx={{ fontWeight: 600 }}
+												>
+													{t(jobTypeText(job.type))}
+												</Typography>
+												<Typography variant="caption" color="text.secondary">
+													{relativeTime(job.createdAt, lang, now)}
+												</Typography>
+											</Box>
+											<Stack
+												direction="row"
+												spacing={1}
+												sx={{ alignItems: "center", flexShrink: 0 }}
+											>
+												{job.status === "running" ? (
+													<InlineLoader label="" />
+												) : null}
+												<Badge variant={job.status}>
+													{t(statusText(job.status))}
+												</Badge>
+											</Stack>
+										</Stack>
+									))}
+								</Stack>
 							)}
 						</CardBody>
 					</Card>
 
 					<Card>
-						<CardHeader title={t("nav.accounts")} />
-						<CardBody className="space-y-3">
+						<CardHeader
+							title={t("nav.accounts")}
+							description={t({
+								fa: "وضعیت خودکارسازی رشد و آخرین اجرا برای هر حساب.",
+								en: "Growth automation state and the last run for each account.",
+							})}
+						/>
+						<CardBody>
 							{data.accounts.length === 0 ? (
-								<p className="text-sm text-zinc-500">
+								<Typography variant="body2" color="text.secondary">
 									{t({
 										fa: "هنوز حسابی متصل نشده است.",
 										en: "No accounts connected yet.",
 									})}
-								</p>
+								</Typography>
 							) : (
-								data.accounts.slice(0, 5).map((account) => (
-									<Link
-										key={account.id}
-										to="/accounts/$accountId"
-										params={{ accountId: account.id }}
-										className="flex items-center justify-between gap-3 rounded-lg px-1 py-1 text-sm hover:bg-zinc-50"
+								<Stack spacing={1}>
+									{data.accounts.slice(0, 5).map((account) => (
+										<Link
+											key={account.id}
+											to="/accounts/$accountId"
+											params={{ accountId: account.id }}
+											style={{ textDecoration: "none" }}
+										>
+											<Stack
+												direction="row"
+												spacing={1.5}
+												sx={{
+													alignItems: "center",
+													justifyContent: "space-between",
+													borderRadius: 2,
+													p: 1,
+													"&:hover": { bgcolor: "action.hover" },
+												}}
+											>
+												<Box sx={{ minWidth: 0 }}>
+													<Typography
+														variant="body2"
+														noWrap
+														dir="ltr"
+														sx={{ fontWeight: 600, color: "text.primary" }}
+													>
+														@{account.username}
+													</Typography>
+													<Typography variant="caption" color="text.secondary">
+														{t(
+															{
+																fa: "{count} دنبال‌کننده",
+																en: "{count} followers",
+															},
+															{ count: formatNumber(account.followers) },
+														)}
+													</Typography>
+													<Typography
+														variant="caption"
+														color="text.secondary"
+														component="div"
+													>
+														{account.lastRunAt
+															? t(
+																	{
+																		fa: "آخرین اجرا: {when}",
+																		en: "Last run: {when}",
+																	},
+																	{
+																		when: relativeTime(
+																			account.lastRunAt,
+																			lang,
+																			now,
+																		),
+																	},
+																)
+															: t({
+																	fa: "هنوز اجرا نشده",
+																	en: "Not run yet",
+																})}
+													</Typography>
+												</Box>
+												<Badge
+													variant={account.growthEnabled ? "active" : "paused"}
+												>
+													{account.growthEnabled
+														? t({ fa: "رشد فعال", en: "Growth on" })
+														: t({ fa: "رشد غیرفعال", en: "Growth off" })}
+												</Badge>
+											</Stack>
+										</Link>
+									))}
+								</Stack>
+							)}
+						</CardBody>
+					</Card>
+				</Stack>
+			</Box>
+
+			<Card>
+				<CardHeader
+					title={t({
+						fa: "اطلاعات پیج اینستاگرام",
+						en: "Instagram page information",
+					})}
+					description={t({
+						fa: "نام، بیو، تصویر و آمار پیج هر حساب، همراه با آخرین ورود.",
+						en: "Name, bio, avatar and stats for each account, plus the last login.",
+					})}
+				/>
+				<CardBody>
+					{data.accounts.length === 0 ? (
+						<Typography variant="body2" color="text.secondary">
+							{t({
+								fa: "هنوز حسابی متصل نشده است.",
+								en: "No accounts connected yet.",
+							})}
+						</Typography>
+					) : (
+						<Box
+							sx={{
+								display: "grid",
+								gridTemplateColumns: {
+									xs: "1fr",
+									md: "repeat(2, minmax(0, 1fr))",
+								},
+								gap: 2,
+							}}
+						>
+							{data.accounts.slice(0, 4).map((account) => (
+								<Stack
+									key={account.id}
+									direction="row"
+									spacing={2}
+									sx={{
+										alignItems: "flex-start",
+										p: 1.5,
+										border: 1,
+										borderColor: "divider",
+										borderRadius: 2,
+										minWidth: 0,
+									}}
+								>
+									<Avatar
+										src={account.profilePicUrl ?? undefined}
+										alt={account.fullName ?? account.username}
+										sx={{ width: 56, height: 56, flexShrink: 0 }}
 									>
-										<span className="min-w-0">
-											<span className="block truncate font-medium text-zinc-800">
-												@{account.username}
-											</span>
-											<span className="text-xs text-zinc-500">
+										{account.username.slice(0, 1).toUpperCase()}
+									</Avatar>
+									<Box sx={{ minWidth: 0, flex: 1 }}>
+										<Stack
+											direction="row"
+											spacing={1}
+											sx={{
+												alignItems: "center",
+												justifyContent: "space-between",
+											}}
+										>
+											<Box sx={{ minWidth: 0 }}>
+												<Typography
+													variant="subtitle2"
+													noWrap
+													sx={{ fontWeight: 700 }}
+												>
+													{account.fullName ?? `@${account.username}`}
+												</Typography>
+												<Typography
+													variant="caption"
+													color="text.secondary"
+													dir="ltr"
+													component="div"
+												>
+													@{account.username}
+												</Typography>
+											</Box>
+											<Badge
+												variant={account.growthEnabled ? "active" : "paused"}
+											>
+												{account.growthEnabled
+													? t({ fa: "رشد فعال", en: "Growth on" })
+													: t({ fa: "رشد غیرفعال", en: "Growth off" })}
+											</Badge>
+										</Stack>
+										{account.bio ? (
+											<Typography
+												variant="body2"
+												color="text.secondary"
+												sx={{
+													mt: 0.75,
+													whiteSpace: "pre-line",
+													display: "-webkit-box",
+													WebkitLineClamp: 3,
+													WebkitBoxOrient: "vertical",
+													overflow: "hidden",
+												}}
+											>
+												{account.bio}
+											</Typography>
+										) : null}
+										<Stack
+											direction="row"
+											spacing={2}
+											sx={{ mt: 1, flexWrap: "wrap" }}
+										>
+											<Typography variant="caption" color="text.secondary">
 												{t(
 													{
 														fa: "{count} دنبال‌کننده",
@@ -218,29 +471,86 @@ function DashboardPage() {
 													},
 													{ count: formatNumber(account.followers) },
 												)}
-											</span>
-										</span>
-										<Badge variant={account.status}>
-											{t(statusText(account.status))}
-										</Badge>
-									</Link>
-								))
-							)}
-						</CardBody>
-					</Card>
-				</div>
-			</div>
+											</Typography>
+											<Typography variant="caption" color="text.secondary">
+												{t(
+													{
+														fa: "{count} دنبال‌شده",
+														en: "{count} following",
+													},
+													{ count: formatNumber(account.following) },
+												)}
+											</Typography>
+											<Typography variant="caption" color="text.secondary">
+												{t(
+													{ fa: "{count} پست", en: "{count} posts" },
+													{ count: formatNumber(account.posts) },
+												)}
+											</Typography>
+										</Stack>
+										<Typography
+											variant="caption"
+											color="text.secondary"
+											sx={{ display: "block", mt: 0.75 }}
+										>
+											{account.lastLoginAt
+												? t(
+														{
+															fa: "آخرین ورود: {when}",
+															en: "Last login: {when}",
+														},
+														{
+															when: relativeTime(
+																account.lastLoginAt,
+																lang,
+																now,
+															),
+														},
+													)
+												: t({
+														fa: "هنوز وارد نشده",
+														en: "Not signed in yet",
+													})}
+										</Typography>
+										<Typography
+											variant="caption"
+											color="text.secondary"
+											sx={{ display: "block" }}
+										>
+											{account.lastRunAt
+												? t(
+														{
+															fa: "آخرین اجرای رشد: {when}",
+															en: "Last growth run: {when}",
+														},
+														{
+															when: relativeTime(account.lastRunAt, lang, now),
+														},
+													)
+												: t({
+														fa: "هنوز رشد اجرا نشده",
+														en: "No growth run yet",
+													})}
+										</Typography>
+									</Box>
+								</Stack>
+							))}
+						</Box>
+					)}
+				</CardBody>
+			</Card>
 
 			<Card>
 				<CardHeader
 					title={t({ fa: "فعالیت اخیر", en: "Recent activity" })}
 					action={
-						<Link
-							to="/logs"
-							className="text-xs font-medium text-indigo-600 hover:text-indigo-500"
+						<Button
+							size="sm"
+							variant="ghost"
+							onClick={() => router.navigate({ to: "/logs" })}
 						>
 							{t("common.viewAll")}
-						</Link>
+						</Button>
 					}
 				/>
 				<CardBody>
@@ -256,29 +566,89 @@ function DashboardPage() {
 							})}
 						/>
 					) : (
-						<ul className="divide-y divide-zinc-100">
+						<Stack
+							divider={<Box sx={{ borderTop: 1, borderColor: "divider" }} />}
+						>
 							{data.recentLogs.map((log) => (
-								<li
+								<Stack
 									key={log.id}
-									className="flex items-center justify-between gap-4 py-2.5 text-sm"
+									direction="row"
+									spacing={2}
+									sx={{
+										alignItems: "center",
+										justifyContent: "space-between",
+										py: 1.25,
+									}}
 								>
-									<div className="flex min-w-0 items-center gap-3">
+									<Stack
+										direction="row"
+										spacing={1.5}
+										sx={{ alignItems: "center", minWidth: 0 }}
+									>
 										<Badge variant={ACTION_VARIANT[log.action] ?? "default"}>
 											{t(actionText(log.action))}
 										</Badge>
-										<span className="truncate text-zinc-600">
+										<Typography variant="body2" noWrap color="text.secondary">
 											{log.message ?? log.target ?? "—"}
-										</span>
-									</div>
-									<span className="shrink-0 text-xs text-zinc-400">
-										{formatDateTime(log.createdAt, lang)}
-									</span>
-								</li>
+										</Typography>
+									</Stack>
+									<Typography
+										variant="caption"
+										color="text.secondary"
+										sx={{ flexShrink: 0 }}
+									>
+										{formatDateTime(log.createdAt, lang, timeZone)}
+									</Typography>
+								</Stack>
 							))}
-						</ul>
+						</Stack>
 					)}
+					{data.recentLogsTotal > data.recentLogsPageSize ? (
+						<Stack
+							direction="row"
+							spacing={1.5}
+							sx={{
+								alignItems: "center",
+								justifyContent: "space-between",
+								mt: 2,
+								pt: 2,
+								borderTop: 1,
+								borderColor: "divider",
+							}}
+						>
+							<Button
+								size="sm"
+								variant="outline"
+								disabled={data.recentLogsPage <= 1}
+								onClick={() => goToLogPage(data.recentLogsPage - 1)}
+							>
+								{t({ fa: "قبلی", en: "Previous" })}
+							</Button>
+							<Typography variant="caption" color="text.secondary">
+								{t(
+									{
+										fa: "صفحه {page} از {total} — {count} رکورد",
+										en: "Page {page} of {total} — {count} entries",
+									},
+									{
+										page: data.recentLogsPage,
+										total: totalLogPages,
+										count: formatNumber(data.recentLogsTotal),
+									},
+								)}
+							</Typography>
+							<Button
+								size="sm"
+								variant="outline"
+								disabled={data.recentLogsPage >= totalLogPages}
+								onClick={() => goToLogPage(data.recentLogsPage + 1)}
+							>
+								{t({ fa: "بعدی", en: "Next" })}
+							</Button>
+						</Stack>
+					) : null}
 				</CardBody>
 			</Card>
-		</div>
+		</PageStack>
 	);
 }

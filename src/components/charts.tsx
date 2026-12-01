@@ -1,5 +1,11 @@
+import Box from "@mui/material/Box";
+import LinearProgress from "@mui/material/LinearProgress";
+import Stack from "@mui/material/Stack";
+import type { SxProps, Theme } from "@mui/material/styles";
+import { useTheme } from "@mui/material/styles";
+import Typography from "@mui/material/Typography";
+
 import { useI18n } from "@/lib/i18n-react";
-import { cn } from "@/lib/utils";
 
 export interface SeriesDef {
 	key: string;
@@ -19,14 +25,18 @@ export function TrendChart({
 	data,
 	series,
 	height = 240,
-	className,
+	sx,
 }: {
 	data: Point[];
 	series: SeriesDef[];
 	height?: number;
-	className?: string;
+	sx?: SxProps<Theme>;
 }) {
 	const { t } = useI18n();
+	const theme = useTheme();
+	const dark = theme.palette.mode === "dark";
+	const gridColor = dark ? "#262633" : "#f1f5f9";
+	const labelColor = dark ? "#71717a" : "#a1a1aa";
 	const padding = { top: 16, right: 18, bottom: 30, left: 40 };
 	const innerWidth = VIEW_WIDTH - padding.left - padding.right;
 	const innerHeight = height - padding.top - padding.bottom;
@@ -50,12 +60,13 @@ export function TrendChart({
 	const labelStep = Math.max(1, Math.ceil(data.length / 7));
 
 	return (
-		<div className={cn("w-full", className)}>
-			<svg
+		<Box sx={sx}>
+			<Box
+				component="svg"
 				viewBox={`0 0 ${VIEW_WIDTH} ${height}`}
-				className="h-auto w-full"
 				role="img"
 				aria-label={t({ fa: "نمودار روند", en: "Trend chart" })}
+				sx={{ display: "block", width: "100%", height: "auto" }}
 			>
 				{gridLines.map((ratio) => {
 					const y = padding.top + innerHeight * ratio;
@@ -67,14 +78,14 @@ export function TrendChart({
 								x2={VIEW_WIDTH - padding.right}
 								y1={y}
 								y2={y}
-								stroke="#f1f5f9"
+								stroke={gridColor}
 								strokeWidth={1}
 							/>
 							<text
 								x={padding.left - 8}
 								y={y + 3}
 								textAnchor="end"
-								className="fill-zinc-400"
+								fill={labelColor}
 								fontSize={10}
 							>
 								{value}
@@ -126,30 +137,42 @@ export function TrendChart({
 							x={xFor(index)}
 							y={height - 10}
 							textAnchor="middle"
-							className="fill-zinc-400"
+							fill={labelColor}
 							fontSize={10}
 						>
 							{point.label}
 						</text>
 					) : null,
 				)}
-			</svg>
+			</Box>
 
-			<div className="mt-2 flex flex-wrap items-center gap-4">
+			<Stack
+				direction="row"
+				spacing={2}
+				sx={{ mt: 1, flexWrap: "wrap", alignItems: "center" }}
+			>
 				{series.map((definition) => (
-					<span
+					<Stack
 						key={definition.key}
-						className="inline-flex items-center gap-1.5 text-xs text-zinc-600"
+						direction="row"
+						spacing={0.75}
+						sx={{ alignItems: "center" }}
 					>
-						<span
-							className="size-2.5 rounded-full"
-							style={{ backgroundColor: definition.color }}
+						<Box
+							sx={{
+								width: 10,
+								height: 10,
+								borderRadius: "50%",
+								bgcolor: definition.color,
+							}}
 						/>
-						{definition.label}
-					</span>
+						<Typography variant="caption" color="text.secondary">
+							{definition.label}
+						</Typography>
+					</Stack>
 				))}
-			</div>
-		</div>
+			</Stack>
+		</Box>
 	);
 }
 
@@ -162,33 +185,44 @@ export function BarBreakdown({
 	const { t } = useI18n();
 	const max = Math.max(1, ...data.map((entry) => entry.value));
 	return (
-		<div className="space-y-3">
+		<Stack spacing={1.75}>
 			{data.map((entry) => (
-				<div key={entry.label}>
-					<div className="mb-1 flex items-center justify-between text-xs">
-						<span className="font-medium text-zinc-700">{entry.label}</span>
-						<span className="text-zinc-500">{entry.value}</span>
-					</div>
-					<div className="h-2 overflow-hidden rounded-full bg-zinc-100">
-						<div
-							className="h-full rounded-full"
-							style={{
-								width: `${Math.max(2, (entry.value / max) * 100)}%`,
-								backgroundColor: entry.color,
-							}}
-						/>
-					</div>
-				</div>
+				<Box key={entry.label}>
+					<Stack
+						direction="row"
+						sx={{
+							justifyContent: "space-between",
+							alignItems: "center",
+							mb: 0.5,
+						}}
+					>
+						<Typography variant="caption" sx={{ fontWeight: 600 }}>
+							{entry.label}
+						</Typography>
+						<Typography variant="caption" color="text.secondary">
+							{entry.value}
+						</Typography>
+					</Stack>
+					<LinearProgress
+						variant="determinate"
+						value={Math.max(2, (entry.value / max) * 100)}
+						sx={{
+							height: 8,
+							bgcolor: "action.hover",
+							"& .MuiLinearProgress-bar": { backgroundColor: entry.color },
+						}}
+					/>
+				</Box>
 			))}
 			{data.length === 0 ? (
-				<p className="text-xs text-zinc-400">
+				<Typography variant="caption" color="text.secondary">
 					{t({
 						fa: "هنوز فعالیتی ثبت نشده است.",
 						en: "No activity recorded yet.",
 					})}
-				</p>
+				</Typography>
 			) : null}
-		</div>
+		</Stack>
 	);
 }
 
@@ -196,11 +230,11 @@ export function BarBreakdown({
 export function Sparkline({
 	values,
 	color = "#4f46e5",
-	className,
+	sx,
 }: {
 	values: number[];
 	color?: string;
-	className?: string;
+	sx?: SxProps<Theme>;
 }) {
 	const width = 120;
 	const height = 32;
@@ -212,10 +246,11 @@ export function Sparkline({
 		return `${index === 0 ? "M" : "L"} ${x.toFixed(1)} ${y.toFixed(1)}`;
 	});
 	return (
-		<svg
+		<Box
+			component="svg"
 			viewBox={`0 0 ${width} ${height}`}
-			className={cn("h-8 w-28", className)}
 			aria-hidden="true"
+			sx={{ width: 112, height: 32, ...sx }}
 		>
 			<path
 				d={points.join(" ")}
@@ -225,6 +260,6 @@ export function Sparkline({
 				strokeLinecap="round"
 				strokeLinejoin="round"
 			/>
-		</svg>
+		</Box>
 	);
 }

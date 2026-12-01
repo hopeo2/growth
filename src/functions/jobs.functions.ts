@@ -1,4 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
+import { z } from "zod";
 
 import { authMiddleware } from "@/lib/auth-middleware";
 import {
@@ -29,11 +30,19 @@ export const listJobsFn = createServerFn({ method: "GET" })
 		jobService.listJobsForUser(context.profile.id),
 	);
 
+const accountJobsQuerySchema = accountIdSchema.extend({
+	jobPage: z.number().int().min(1).default(1),
+	jobPageSize: z.number().int().min(1).max(50).default(4),
+});
+
 export const listAccountJobsFn = createServerFn({ method: "GET" })
 	.middleware([authMiddleware])
-	.validator(accountIdSchema)
+	.validator(accountJobsQuerySchema)
 	.handler(async ({ data, context }) =>
-		jobService.listJobsForAccount(context.profile.id, data.accountId),
+		jobService.listJobsForAccount(context.profile.id, data.accountId, {
+			page: data.jobPage,
+			pageSize: data.jobPageSize,
+		}),
 	);
 
 /**
@@ -50,6 +59,18 @@ export const cancelJobFn = createServerFn({ method: "POST" })
 	.handler(async ({ data, context }) => {
 		await jobService.cancelJob(context.profile.id, data.jobId);
 		return { ok: true };
+	});
+
+/** Cancel every active job for an account (used when pausing it). */
+export const cancelAccountJobsFn = createServerFn({ method: "POST" })
+	.middleware([authMiddleware])
+	.validator(accountIdSchema)
+	.handler(async ({ data, context }) => {
+		const canceled = await jobService.cancelActiveJobsForAccount(
+			context.profile.id,
+			data.accountId,
+		);
+		return { canceled };
 	});
 
 /** Send a code the user received from Instagram to the waiting worker. */
