@@ -30,7 +30,34 @@ export interface GrowthPayload {
 		hashtagUnfollowTaskEnabled: boolean;
 		hashtagCommentsTaskEnabled: boolean;
 		hashtagStoriesTaskEnabled: boolean;
+		likeStories: boolean;
+		hashtagRecentPostsTaskEnabled: boolean;
 		useBuiltInHashtags: boolean;
+		hashtagFollowFollowersTaskEnabled: boolean;
+		followFollowersAccounts: number;
+		followFollowersPerAccount: number;
+		hashtagFollowCommentersTaskEnabled: boolean;
+		followCommentersAccounts: number;
+		followCommentersPerAccount: number;
+		followCommentersPosts: number;
+		followCommentersDays: number;
+		hashtagDmCommentersTaskEnabled: boolean;
+		dmCommentersAccounts: number;
+		dmCommentersPerRun: number;
+		dmCommentersPosts: number;
+		dmCommentersDays: number;
+		dmMessageTemplate: string;
+		dmsPerDay: number;
+		hashtagFollowBackTaskEnabled: boolean;
+		followBackAmount: number;
+		hashtagEngageUsersTaskEnabled: boolean;
+		engageUsersAccounts: number;
+		engageUsersPosts: number;
+		hashtagFollowByTagsTaskEnabled: boolean;
+		followByTagsCandidates: number;
+		hashtagDirectCommentsTaskEnabled: boolean;
+		directCommentAccounts: number;
+		directCommentPostsPerRun: number;
 		postsPerHashtag: number;
 		candidatesPerHashtag: number;
 		includeTopPosts: boolean;
@@ -40,6 +67,8 @@ export interface GrowthPayload {
 		likeCommentsPosts: number;
 		likeCommentsPerPost: number;
 		storyAccounts: number;
+		recentPostAccounts: number;
+		recentPostsPerAccount: number;
 		maxLikesHourly: number;
 		maxCommentsHourly: number;
 		maxFollowsHourly: number;
@@ -108,7 +137,37 @@ export async function buildGrowthPayload(
 			hashtagUnfollowTaskEnabled: settings.hashtagUnfollowTaskEnabled,
 			hashtagCommentsTaskEnabled: settings.hashtagCommentsTaskEnabled,
 			hashtagStoriesTaskEnabled: settings.hashtagStoriesTaskEnabled,
+			likeStories: settings.likeStories,
+			hashtagRecentPostsTaskEnabled: settings.hashtagRecentPostsTaskEnabled,
 			useBuiltInHashtags: settings.useBuiltInHashtags,
+			hashtagFollowFollowersTaskEnabled:
+				settings.hashtagFollowFollowersTaskEnabled,
+			followFollowersAccounts: settings.followFollowersAccounts,
+			followFollowersPerAccount: settings.followFollowersPerAccount,
+			hashtagFollowCommentersTaskEnabled:
+				settings.hashtagFollowCommentersTaskEnabled,
+			followCommentersAccounts: settings.followCommentersAccounts,
+			followCommentersPerAccount: settings.followCommentersPerAccount,
+			followCommentersPosts: settings.followCommentersPosts,
+			followCommentersDays: settings.followCommentersDays,
+			hashtagDmCommentersTaskEnabled: settings.hashtagDmCommentersTaskEnabled,
+			dmCommentersAccounts: settings.dmCommentersAccounts,
+			dmCommentersPerRun: settings.dmCommentersPerRun,
+			dmCommentersPosts: settings.dmCommentersPosts,
+			dmCommentersDays: settings.dmCommentersDays,
+			dmMessageTemplate: settings.dmMessageTemplate,
+			dmsPerDay: settings.dmsPerDay,
+			hashtagFollowBackTaskEnabled: settings.hashtagFollowBackTaskEnabled,
+			followBackAmount: settings.followBackAmount,
+			hashtagEngageUsersTaskEnabled: settings.hashtagEngageUsersTaskEnabled,
+			engageUsersAccounts: settings.engageUsersAccounts,
+			engageUsersPosts: settings.engageUsersPosts,
+			hashtagFollowByTagsTaskEnabled: settings.hashtagFollowByTagsTaskEnabled,
+			followByTagsCandidates: settings.followByTagsCandidates,
+			hashtagDirectCommentsTaskEnabled:
+				settings.hashtagDirectCommentsTaskEnabled,
+			directCommentAccounts: settings.directCommentAccounts,
+			directCommentPostsPerRun: settings.directCommentPostsPerRun,
 			postsPerHashtag: settings.postsPerHashtag,
 			candidatesPerHashtag: settings.candidatesPerHashtag,
 			includeTopPosts: settings.includeTopPosts,
@@ -118,6 +177,8 @@ export async function buildGrowthPayload(
 			likeCommentsPosts: settings.likeCommentsPosts,
 			likeCommentsPerPost: settings.likeCommentsPerPost,
 			storyAccounts: settings.storyAccounts,
+			recentPostAccounts: settings.recentPostAccounts,
+			recentPostsPerAccount: settings.recentPostsPerAccount,
 			maxLikesHourly: settings.maxLikesHourly,
 			maxCommentsHourly: settings.maxCommentsHourly,
 			maxFollowsHourly: settings.maxFollowsHourly,
@@ -167,6 +228,21 @@ export async function enqueueJob(
 	options: { scheduledFor?: Date; priority?: number } = {},
 ): Promise<Job> {
 	const db = getDb();
+
+	// Never let a job be queued for an account the caller does not own. The
+	// worker may act on this account with its stored credentials, so a missing
+	// ownership check would let one user automate someone else's account.
+	const [owned] = await db
+		.select({ id: instagramAccounts.id })
+		.from(instagramAccounts)
+		.where(
+			and(
+				eq(instagramAccounts.id, accountId),
+				eq(instagramAccounts.userId, userId),
+			),
+		)
+		.limit(1);
+	if (!owned) throw new Error("Account not found");
 
 	// Avoid piling up duplicate work for the same account + type.
 	const active = await db
@@ -301,10 +377,29 @@ export async function cancelJob(userId: string, jobId: string): Promise<void> {
 				]),
 			),
 		)
-		.returning({ accountId: jobs.accountId });
+		.returning({
+			accountId: jobs.accountId,
+			type: jobs.type,
+			startedAt: jobs.startedAt,
+		});
 
 	const accountId = canceled[0]?.accountId;
-	if (accountId) await syncAccountVerificationStatus(accountId);
+	if (accountId) {
+		// A canceled growth run is still the last run the account attempted;
+		// keep the account page from showing an older successful run. Ignore
+		// runs that were canceled while still queued and never started.
+		if (
+			canceled.some(
+				(job) => job.type === "growth_run" && job.startedAt !== null,
+			)
+		) {
+			await db
+				.update(instagramAccounts)
+				.set({ lastRunAt: new Date(), updatedAt: new Date() })
+				.where(eq(instagramAccounts.id, accountId));
+		}
+		await syncAccountVerificationStatus(accountId);
+	}
 }
 
 /**
@@ -337,7 +432,16 @@ export async function cancelActiveJobsForAccount(
 				]),
 			),
 		)
-		.returning({ id: jobs.id });
+		.returning({ id: jobs.id, type: jobs.type, startedAt: jobs.startedAt });
+
+	if (
+		canceled.some((job) => job.type === "growth_run" && job.startedAt !== null)
+	) {
+		await db
+			.update(instagramAccounts)
+			.set({ lastRunAt: new Date(), updatedAt: new Date() })
+			.where(eq(instagramAccounts.id, accountId));
+	}
 
 	await syncAccountVerificationStatus(accountId);
 	return canceled.length;

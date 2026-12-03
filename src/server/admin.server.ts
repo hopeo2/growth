@@ -53,6 +53,7 @@ export async function getAdminOverview(): Promise<AdminOverview> {
 				follows: accountStatsDaily.follows,
 				comments: accountStatsDaily.comments,
 				stories: accountStatsDaily.stories,
+				dms: accountStatsDaily.dms,
 			})
 			.from(accountStatsDaily)
 			.where(
@@ -97,7 +98,8 @@ export async function getAdminOverview(): Promise<AdminOverview> {
 	}
 
 	const interactions30d = interactions.reduce(
-		(sum, row) => sum + row.likes + row.follows + row.comments + row.stories,
+		(sum, row) =>
+			sum + row.likes + row.follows + row.comments + row.stories + row.dms,
 		0,
 	);
 

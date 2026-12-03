@@ -76,6 +76,34 @@ def _setting_int(settings: Any, key: str, default: int) -> int:
     return default if value is None else value
 
 
+def _apply_action_delays(instapy: Any, settings: Any) -> None:
+    """Pause between every action using the configured ``min``/``max`` range.
+
+    InstaPy takes a base delay per action and multiplies it by a percentage
+    range. Passing the maximum as the base and ``min/max`` as the lower bound
+    makes the resulting sleep uniform between the two values the user set, so
+    the settings page controls every action instead of only some of them.
+    """
+    delay_min = max(1, _setting_int(settings, "actionDelayMinSec", 2))
+    delay_max = max(
+        delay_min, _setting_int(settings, "actionDelayMaxSec", delay_min)
+    )
+    lower_percent = (delay_min / delay_max) * 100
+
+    instapy.set_action_delays(
+        enabled=True,
+        like=delay_max,
+        comment=delay_max,
+        follow=delay_max,
+        unfollow=delay_max,
+        story=delay_max,
+        randomize=True,
+        random_range_from=lower_percent,
+        random_range_to=100,
+        safety_match=False,
+    )
+
+
 def _dedupe(values: list[str]) -> list[str]:
     seen: set[str] = set()
     unique: list[str] = []
@@ -307,10 +335,10 @@ def _tune_instapy_browser(browser_module: Any, config: Config) -> None:
 # keeps the bar moving even when a step takes longer than expected.
 LOG_PROGRESS = (
     ("Session started!", 8),
-    ("Waiting for Instagram to process the login", 25),
-    ("Instagram requires a verification code", 40),
-    ("Verification code submitted", 60),
-    ("Logged in successfully", 85),
+    ("Waiting for Instagram to process the login", 20),
+    ("Instagram requires a verification code", 30),
+    ("Verification code submitted", 50),
+    ("Logged in successfully", 60),
 )
 
 
@@ -367,8 +395,10 @@ class JobRunner:
             growth_state["done"] += 1
             budget = max(1, growth_state["budget"])
             ratio = min(1.0, growth_state["done"] / budget)
-            # Growth owns 85-98%; 100% is reported once the run is finalized.
-            progress(85 + int(13 * ratio))
+            # Login owns 0-60%; growth fills 60-99%. 100% is reported once
+            # the run is finalized. Keeping a wide band means the bar moves
+            # during the long engagement phases instead of sitting near 85%.
+            progress(60 + int(39 * ratio))
 
         sink = EventSink(
             self._api,
@@ -410,8 +440,8 @@ class JobRunner:
                     total = max(1, int(match.group(2)))
                     fraction = min(1.0, index / total)
                     phases = max(1, growth_state["total_phases"])
-                    value = 85 + int(
-                        13
+                    value = 60 + int(
+                        39
                         * (growth_state["phase_index"] + fraction)
                         / phases
                     )
@@ -546,7 +576,7 @@ class JobRunner:
             # session is fresh. This feeds the dashboard's page-information
             # section and never fails the job.
             profile_info = self._fetch_profile_info(instapy, username)
-            progress(85)
+            progress(60)
 
             if job_type == "growth_run":
                 mode = (payload.get("settings") or {}).get("mode")
@@ -647,7 +677,7 @@ class JobRunner:
         )
         sink.flush()
         if progress is not None:
-            progress(40)
+            progress(30)
         logger.info(
             "Waiting up to %ss for a verification code for @%s",
             self._config.code_timeout_seconds,
@@ -672,7 +702,7 @@ class JobRunner:
         sink.add("info", message="Verification code received; submitting it")
         sink.flush()
         if progress is not None:
-            progress(60)
+            progress(50)
         return code
 
     def _run_growth(
@@ -691,7 +721,7 @@ class JobRunner:
         users = list(targets.get("users") or [])
         locations = list(targets.get("locations") or [])
 
-        runs_per_day = int(settings.get("runsPerDay") or 4)
+        runs_per_day = int(settings.get("runsPerDay") or 6)
         interactions = int(settings.get("interactionsPerRun") or 30)
         likes_amount = _per_run_limit(
             int(settings.get("likesPerDay") or 0), runs_per_day, interactions
@@ -718,9 +748,9 @@ class JobRunner:
         def step() -> None:
             nonlocal phase
             phase += 1
-            # Login owns 0-85% of a job; growth fills 85-98%. The last 2% is
+            # Login owns 0-60% of a job; growth fills 60-99%. The last 1% is
             # reported once the run is finalized.
-            progress(85 + int(13 * phase / total_phases))
+            progress(60 + int(39 * phase / total_phases))
 
         phases: list[tuple[str, Any]] = []
 
@@ -881,52 +911,145 @@ class JobRunner:
         run_unfollow = bool(settings.get("hashtagUnfollowTaskEnabled", True))
         run_comments = bool(settings.get("hashtagCommentsTaskEnabled", True))
         run_stories = bool(settings.get("hashtagStoriesTaskEnabled", True))
+        like_stories = bool(settings.get("likeStories", True))
+        run_recent_posts = bool(
+            settings.get("hashtagRecentPostsTaskEnabled", True)
+        )
+        run_follow_followers = bool(
+            settings.get("hashtagFollowFollowersTaskEnabled", True)
+        )
+        run_follow_commenters = bool(
+            settings.get("hashtagFollowCommentersTaskEnabled", True)
+        )
+        run_dm_commenters = bool(
+            settings.get("hashtagDmCommentersTaskEnabled", False)
+        )
+        run_follow_back = bool(
+            settings.get("hashtagFollowBackTaskEnabled", True)
+        )
+        run_engage_users = bool(
+            settings.get("hashtagEngageUsersTaskEnabled", True)
+        )
+        run_follow_by_tags = bool(
+            settings.get("hashtagFollowByTagsTaskEnabled", True)
+        )
+        run_direct_comments = bool(
+            settings.get("hashtagDirectCommentsTaskEnabled", True)
+        )
 
         posts_per_hashtag = max(
-            1, min(10, _setting_int(settings, "postsPerHashtag", 1))
+            1, min(10, _setting_int(settings, "postsPerHashtag", 2))
         )
         candidates_per_hashtag = max(
-            1, min(50, _setting_int(settings, "candidatesPerHashtag", 5))
+            1, min(50, _setting_int(settings, "candidatesPerHashtag", 10))
         )
         follow_percentage = _clamp(
-            _setting_int(settings, "followPercentage", 80), 0, 100
+            _setting_int(settings, "followPercentage", 100), 0, 100
         )
         comment_percentage = _clamp(
-            _setting_int(settings, "commentPercentage", 50), 0, 100
+            _setting_int(settings, "commentPercentage", 75), 0, 100
         )
         reply_percentage = _clamp(
-            _setting_int(settings, "replyPercentage", 30), 0, 100
+            _setting_int(settings, "replyPercentage", 50), 0, 100
         )
         unfollow_after_days = max(
-            0, _setting_int(settings, "unfollowAfterDays", 3)
+            0, _setting_int(settings, "unfollowAfterDays", 7)
         )
         like_comments_accounts = max(
-            0, min(10, _setting_int(settings, "likeCommentsAccounts", 3))
+            0, min(10, _setting_int(settings, "likeCommentsAccounts", 6))
         )
         like_comments_posts = max(
-            0, min(3, _setting_int(settings, "likeCommentsPosts", 1))
+            0, min(3, _setting_int(settings, "likeCommentsPosts", 2))
         )
         like_comments_per_post = max(
             0, min(5, _setting_int(settings, "likeCommentsPerPost", 2))
         )
-        story_accounts = max(0, min(20, _setting_int(settings, "storyAccounts", 5)))
-        max_run_minutes = max(1, _setting_int(settings, "maxRunMinutes", 45))
+        story_accounts = max(0, min(20, _setting_int(settings, "storyAccounts", 10)))
+        recent_post_accounts = max(
+            0, min(20, _setting_int(settings, "recentPostAccounts", 10))
+        )
+        recent_posts_per_account = max(
+            0, min(10, _setting_int(settings, "recentPostsPerAccount", 3))
+        )
+        follow_followers_accounts = max(
+            0, min(10, _setting_int(settings, "followFollowersAccounts", 3))
+        )
+        follow_followers_per_account = max(
+            0, min(50, _setting_int(settings, "followFollowersPerAccount", 5))
+        )
+        follow_commenters_accounts = max(
+            0, min(10, _setting_int(settings, "followCommentersAccounts", 3))
+        )
+        follow_commenters_per_account = max(
+            0, min(50, _setting_int(settings, "followCommentersPerAccount", 3))
+        )
+        follow_commenters_posts = max(
+            1, min(10, _setting_int(settings, "followCommentersPosts", 3))
+        )
+        follow_commenters_days = max(
+            1, min(3650, _setting_int(settings, "followCommentersDays", 365))
+        )
+        dm_commenters_accounts = max(
+            0, min(10, _setting_int(settings, "dmCommentersAccounts", 3))
+        )
+        dm_commenters_per_run = max(
+            0, min(20, _setting_int(settings, "dmCommentersPerRun", 4))
+        )
+        dm_commenters_posts = max(
+            1, min(10, _setting_int(settings, "dmCommentersPosts", 3))
+        )
+        dm_commenters_days = max(
+            1, min(3650, _setting_int(settings, "dmCommentersDays", 365))
+        )
+        dm_message_template = str(
+            settings.get("dmMessageTemplate")
+            or "سلام 👋 این پست @{account} رو دیدم، شاید برات جالب باشه:\n"
+            "{post_url}"
+        )
+        dms_per_day = max(0, min(200, _setting_int(settings, "dmsPerDay", 20)))
+        follow_back_amount = max(
+            0, min(50, _setting_int(settings, "followBackAmount", 10))
+        )
+        engage_users_accounts = max(
+            0, min(20, _setting_int(settings, "engageUsersAccounts", 3))
+        )
+        engage_users_posts = max(
+            1, min(10, _setting_int(settings, "engageUsersPosts", 2))
+        )
+        follow_by_tags_candidates = max(
+            1, min(50, _setting_int(settings, "followByTagsCandidates", 10))
+        )
+        direct_comment_accounts = max(
+            0, min(20, _setting_int(settings, "directCommentAccounts", 3))
+        )
+        direct_comment_posts_per_run = max(
+            0, min(50, _setting_int(settings, "directCommentPostsPerRun", 4))
+        )
+        max_run_minutes = max(1, _setting_int(settings, "maxRunMinutes", 60))
         chunk_size = max(1, _setting_int(settings, "chunkSize", 4))
         chunk_pause_min = max(0, _setting_int(settings, "chunkPauseMin", 2))
         chunk_pause_max = max(
             chunk_pause_min, _setting_int(settings, "chunkPauseMax", 4)
         )
-        max_post_age_days = _setting_int(settings, "maxPostAgeDays", 7)
+        max_post_age_days = _setting_int(settings, "maxPostAgeDays", 14)
+        skip_private_accounts = bool(
+            settings.get("skipPrivateAccounts", True)
+        )
+        min_followers = _as_int(settings.get("minFollowers"))
+        max_following = _as_int(settings.get("maxFollowing"))
 
         daily_caps = {
-            "likes": _setting_int(settings, "likesPerDay", 80),
-            "comments": _setting_int(settings, "commentsPerDay", 15),
-            "follows": _setting_int(settings, "followsPerDay", 30),
-            "unfollows": _setting_int(settings, "unfollowsPerDay", 30),
+            "likes": _setting_int(settings, "likesPerDay", 150),
+            "comments": _setting_int(settings, "commentsPerDay", 24),
+            "follows": _setting_int(settings, "followsPerDay", 60),
+            "unfollows": _setting_int(settings, "unfollowsPerDay", 40),
         }
 
         default_hashtags, default_comments, default_replies = _engagement_defaults()
         user_hashtags = _collect_hashtags(list(targets.get("hashtags") or []))
+        target_users = _dedupe(
+            [str(item) for item in (targets.get("users") or [])]
+        )
         hashtags = user_hashtags
         if settings.get("useBuiltInHashtags", True):
             hashtags = _dedupe(user_hashtags + default_hashtags)
@@ -954,6 +1077,15 @@ class JobRunner:
                 "warning",
                 message="Hashtag task skipped: no comments available to post.",
             )
+        if run_follow_by_tags and not hashtags:
+            run_follow_by_tags = False
+            sink.add(
+                "warning",
+                message=(
+                    "Follow-by-hashtags task skipped: no hashtags configured "
+                    "and the built-in list is disabled."
+                ),
+            )
         if run_hashtags:
             # Vary the order between runs like the script's persisted cycle,
             # so a run that hits the time limit does not always start with the
@@ -967,8 +1099,41 @@ class JobRunner:
             tasks.append("hashtags")
         if run_stories and story_accounts > 0:
             tasks.append("stories")
+        if (
+            run_recent_posts
+            and recent_post_accounts > 0
+            and recent_posts_per_account > 0
+        ):
+            tasks.append("recent_posts")
         if run_comments and like_comments_accounts > 0:
             tasks.append("comments")
+        if run_follow_followers and follow_followers_accounts > 0:
+            tasks.append("follow_target_followers")
+        if (
+            run_follow_commenters
+            and follow_commenters_accounts > 0
+            and follow_commenters_per_account > 0
+        ):
+            tasks.append("follow_target_commenters")
+        if (
+            run_dm_commenters
+            and dm_commenters_accounts > 0
+            and dm_commenters_per_run > 0
+            and dms_per_day > 0
+        ):
+            tasks.append("dm_target_commenters")
+        if run_follow_back and follow_back_amount > 0:
+            tasks.append("follow_back")
+        if (
+            run_engage_users
+            and engage_users_accounts > 0
+            and engage_users_posts > 0
+        ):
+            tasks.append("engage_target_users")
+        if run_follow_by_tags:
+            tasks.append("follow_by_tags")
+        if run_direct_comments and direct_comment_posts_per_run > 0:
+            tasks.append("direct_comments")
 
         if not tasks:
             sink.add(
@@ -990,6 +1155,14 @@ class JobRunner:
         # Posts discovered through hashtags are public; skipping the private
         # account lookup saves a profile visit per post.
         instapy.set_skip_users(skip_private=False)
+
+        # Apply the configured follower/following bounds to every follow
+        # decision. They were previously only wired into classic mode.
+        instapy.set_relationship_bounds(
+            enabled=True,
+            min_followers=min_followers,
+            max_following=max_following,
+        )
 
         max_follow_difference = settings.get("maxFollowDifference")
         try:
@@ -1026,34 +1199,28 @@ class JobRunner:
             enabled=run_stories and story_accounts > 0,
             percentage=100,
             simulate=True,
+            like=run_stories and story_accounts > 0 and like_stories,
+            like_percentage=100,
         )
 
         if max_post_age_days > 0:
             instapy.set_max_post_age_days(max_post_age_days)
 
-        # Long, randomized pauses after every action, exactly like the script.
-        instapy.set_action_delays(
-            enabled=True,
-            like=8,
-            comment=30,
-            follow=45,
-            randomize=True,
-            random_range_from=70,
-            random_range_to=150,
-        )
+        # Pause between every action using the configured min/max range.
+        _apply_action_delays(instapy, settings)
 
         instapy.set_quota_supervisor(
             enabled=True,
             sleepyhead=False,
             stochastic_flow=False,
             notify_me=False,
-            peak_likes_hourly=_setting_int(settings, "maxLikesHourly", 25),
+            peak_likes_hourly=_setting_int(settings, "maxLikesHourly", 30),
             peak_likes_daily=daily_caps["likes"],
-            peak_comments_hourly=_setting_int(settings, "maxCommentsHourly", 5),
+            peak_comments_hourly=_setting_int(settings, "maxCommentsHourly", 8),
             peak_comments_daily=daily_caps["comments"],
-            peak_follows_hourly=_setting_int(settings, "maxFollowsHourly", 10),
+            peak_follows_hourly=_setting_int(settings, "maxFollowsHourly", 12),
             peak_follows_daily=daily_caps["follows"],
-            peak_unfollows_hourly=_setting_int(settings, "maxUnfollowsHourly", 10),
+            peak_unfollows_hourly=_setting_int(settings, "maxUnfollowsHourly", 12),
             peak_unfollows_daily=daily_caps["unfollows"],
         )
 
@@ -1062,7 +1229,48 @@ class JobRunner:
             (len(hashtags) if run_hashtags else 0)
             + (1 if run_unfollow and unfollow_after_days > 0 else 0)
             + (1 if run_stories and story_accounts > 0 else 0)
+            + (
+                1
+                if run_recent_posts
+                and recent_post_accounts > 0
+                and recent_posts_per_account > 0
+                else 0
+            )
             + (1 if run_comments and like_comments_accounts > 0 else 0)
+            + (
+                1
+                if run_follow_followers and follow_followers_accounts > 0
+                else 0
+            )
+            + (
+                1
+                if run_follow_commenters
+                and follow_commenters_accounts > 0
+                and follow_commenters_per_account > 0
+                else 0
+            )
+            + (
+                1
+                if run_dm_commenters
+                and dm_commenters_accounts > 0
+                and dm_commenters_per_run > 0
+                and dms_per_day > 0
+                else 0
+            )
+            + (1 if run_follow_back and follow_back_amount > 0 else 0)
+            + (
+                1
+                if run_engage_users
+                and engage_users_accounts > 0
+                and engage_users_posts > 0
+                else 0
+            )
+            + (1 if run_follow_by_tags else 0)
+            + (
+                1
+                if run_direct_comments and direct_comment_posts_per_run > 0
+                else 0
+            )
         )
         done_steps = 0
 
@@ -1083,10 +1291,17 @@ class JobRunner:
             done_steps += 1
             if growth_state is not None:
                 growth_state["phase_index"] = done_steps
-            progress(85 + int(13 * done_steps / max(1, total_steps)))
+            progress(60 + int(39 * done_steps / max(1, total_steps)))
 
         def time_is_up() -> bool:
             return (time.monotonic() - started_at) / 60 >= max_run_minutes
+
+        def phase_deadline(share: float) -> float:
+            """Absolute monotonic deadline for a share of the run budget."""
+            return started_at + max_run_minutes * 60 * share
+
+        def phase_is_over(deadline: float) -> bool:
+            return time.monotonic() >= deadline
 
         def remaining_allowance() -> dict[str, int]:
             usage = _today_usage(Settings, username)
@@ -1095,7 +1310,53 @@ class JobRunner:
                 for key in ("likes", "comments", "follows")
             }
 
-        def followed_candidates(purpose: str) -> list[str] | None:
+        def phase_budget(kind: str, share: float) -> int:
+            """Return a safe action budget for one phase.
+
+            The daily cap is split across the planned runs, then capped by
+            the hourly supervisor. A phase only receives its share of that
+            per-run budget, so one long story feed or comment sweep cannot
+            consume the whole hour before the later phases run.
+            """
+            daily_left = remaining_allowance()[kind]
+            runs = max(1, _setting_int(settings, "runsPerDay", 6))
+            hourly_key = {
+                "likes": ("maxLikesHourly", 30),
+                "comments": ("maxCommentsHourly", 8),
+                "follows": ("maxFollowsHourly", 12),
+            }[kind]
+            hourly_cap = max(
+                1, _setting_int(settings, hourly_key[0], hourly_key[1])
+            )
+            per_run = max(1, math.ceil(daily_caps[kind] / runs))
+            target = min(daily_left, hourly_cap, per_run)
+            if target <= 0:
+                return 0
+            # Reserve at least one action for a phase that is explicitly
+            # enabled, even when the run cadence makes the share round to 0.
+            return max(1, int(target * share))
+
+        def restore_default_actions() -> None:
+            """Restore the normal like/comment/follow/story configuration."""
+            instapy.set_do_follow(
+                enabled=True, percentage=follow_percentage
+            )
+            instapy.set_do_comment(
+                enabled=bool(comments) and run_hashtags,
+                percentage=comment_percentage,
+            )
+            instapy.set_do_like(enabled=True, percentage=100)
+            instapy.set_do_story(
+                enabled=run_stories and story_accounts > 0,
+                percentage=100,
+                simulate=True,
+                like=run_stories and story_accounts > 0 and like_stories,
+                like_percentage=100,
+            )
+
+        def followed_candidates(
+            purpose: str, deadline: float | None = None
+        ) -> list[str] | None:
             pool = _followed_pool_usernames(instapy.logfolder, username)
             pool.discard(username)
             if not pool:
@@ -1104,15 +1365,33 @@ class JobRunner:
                     message=f"No followed accounts yet; skipping {purpose}.",
                 )
                 return None
-            if time_is_up():
+            if time_is_up() or (
+                deadline is not None and phase_is_over(deadline)
+            ):
                 sink.add(
                     "info",
-                    message=f"Run time limit reached; skipping {purpose}.",
+                    message=f"Run time budget reached; skipping {purpose}.",
                 )
                 return None
             candidates = sorted(pool)
             random.shuffle(candidates)
             return candidates
+
+        # Cheap, high-value phases run before the open-ended hashtag loop so
+        # they always get a share of the action budget. Follower-growth
+        # phases come first, then stories/recent posts/comment likes, then
+        # target engagement and the dedicated comment/follow-by-tag phases.
+        follow_followers_deadline = phase_deadline(0.18)
+        follow_commenters_deadline = phase_deadline(0.28)
+        dm_commenters_deadline = phase_deadline(0.50)
+        follow_back_deadline = phase_deadline(0.55)
+        stories_deadline = phase_deadline(0.62)
+        recent_deadline = phase_deadline(0.69)
+        comments_deadline = phase_deadline(0.74)
+        engage_users_deadline = phase_deadline(0.80)
+        follow_by_tags_deadline = phase_deadline(0.86)
+        direct_comments_deadline = phase_deadline(0.92)
+        hashtag_deadline = phase_deadline(1.0)
 
         try:
             # 1) Unfollow accounts that had enough time to follow back.
@@ -1123,6 +1402,29 @@ class JobRunner:
                     usage = _today_usage(Settings, username)
                     allowed_unfollows = max(
                         0, daily_caps["unfollows"] - usage["unfollows"]
+                    )
+                    # The hourly supervisor is the real cap. Never start more
+                    # unfollows than this run can finish, otherwise the phase
+                    # blocks stories/comments/hashtags for the whole run.
+                    hourly_cap = max(
+                        1, _setting_int(settings, "maxUnfollowsHourly", 12)
+                    )
+                    delay_min = _setting_int(settings, "actionDelayMinSec", 2)
+                    delay_max = max(
+                        delay_min,
+                        _setting_int(settings, "actionDelayMaxSec", delay_min),
+                    )
+                    per_unfollow = max(
+                        15.0, (delay_min + delay_max) / 2 + 15.0
+                    )
+                    remaining_seconds = max(
+                        0.0, max_run_minutes * 60 - (time.monotonic() - started_at)
+                    )
+                    by_time = max(
+                        0, int((remaining_seconds * 0.20) // per_unfollow)
+                    )
+                    allowed_unfollows = min(
+                        allowed_unfollows, hourly_cap, by_time
                     )
                     if allowed_unfollows <= 0:
                         sink.add(
@@ -1163,7 +1465,7 @@ class JobRunner:
                                 nonFollowers=True,
                                 style="FIFO",
                                 unfollow_after=unfollow_after_days * 24 * 60 * 60,
-                                sleep_delay=600,
+                                sleep_delay=0,
                             )
                             after_pool = _followed_pool_usernames(
                                 instapy.logfolder, username
@@ -1193,30 +1495,1074 @@ class JobRunner:
                             logger.exception("Hashtag engagement unfollow failed")
                 advance()
 
-            # 2) Rotate through hashtags.
+            # 2) Follow the followers of target accounts.
+            if run_follow_followers and follow_followers_accounts > 0:
+                budget = phase_budget("follows", 0.30)
+                if (
+                    stopped()
+                    or time_is_up()
+                    or phase_is_over(follow_followers_deadline)
+                ):
+                    sink.add(
+                        "info",
+                        message="Skipping target-follower follows.",
+                    )
+                elif budget <= 0:
+                    sink.add(
+                        "info",
+                        message=(
+                            "Follow budget reached; skipping target-follower "
+                            "follows."
+                        ),
+                    )
+                else:
+                    source_accounts = target_users
+                    if not source_accounts:
+                        source_accounts = (
+                            followed_candidates(
+                                "target-follower follows",
+                                follow_followers_deadline,
+                            )
+                            or []
+                        )
+                        if source_accounts:
+                            sink.add(
+                                "info",
+                                message=(
+                                    "No username targets configured; using "
+                                    "followed accounts as follow sources."
+                                ),
+                            )
+                    sample = (
+                        random.sample(
+                            source_accounts,
+                            min(
+                                len(source_accounts),
+                                follow_followers_accounts,
+                            ),
+                        )
+                        if source_accounts
+                        else []
+                    )
+                    if not sample:
+                        sink.add(
+                            "info",
+                            message=(
+                                "No target accounts available for "
+                                "target-follower follows."
+                            ),
+                        )
+                    else:
+                        per_target = max(
+                            1,
+                            min(
+                                follow_followers_per_account,
+                                max(1, budget // max(1, len(sample))),
+                            ),
+                        )
+                        sink.add(
+                            "info",
+                            message=(
+                                "Following up to "
+                                f"{per_target} follower(s) of {len(sample)} "
+                                "target account(s)."
+                            ),
+                        )
+                        followed_before_phase = (
+                            _as_int(getattr(instapy, "followed", 0)) or 0
+                        )
+                        instapy.set_do_follow(enabled=True, percentage=100)
+                        instapy.set_do_comment(enabled=False)
+                        instapy.set_do_like(enabled=False)
+                        instapy.set_do_story(enabled=False)
+                        instapy.set_skip_users(
+                            skip_private=skip_private_accounts
+                        )
+                        try:
+                            for target in sample:
+                                used = (
+                                    (
+                                        _as_int(
+                                            getattr(instapy, "followed", 0)
+                                        )
+                                        or 0
+                                    )
+                                    - followed_before_phase
+                                )
+                                remaining_budget = budget - used
+                                if (
+                                    stopped()
+                                    or time_is_up()
+                                    or phase_is_over(
+                                        follow_followers_deadline
+                                    )
+                                    or remaining_budget <= 0
+                                ):
+                                    break
+                                try:
+                                    instapy.follow_user_followers(
+                                        [target],
+                                        amount=min(
+                                            per_target, remaining_budget
+                                        ),
+                                        randomize=True,
+                                        sleep_delay=0,
+                                    )
+                                except Exception as exc:  # noqa: BLE001
+                                    sink.add(
+                                        "error",
+                                        message=(
+                                            "Following the followers of "
+                                            f"@{target} failed: {exc}"
+                                        ),
+                                    )
+                                    logger.exception(
+                                        "Hashtag engagement "
+                                        "follow-followers failed for %s",
+                                        target,
+                                    )
+                        finally:
+                            instapy.set_skip_users(skip_private=False)
+                            restore_default_actions()
+                advance()
+
+            # 3) Follow people who commented on the targets' recent posts.
+            # Instagram hides follower lists on many accounts, but comment
+            # authors on public posts and reels stay visible.
+            if (
+                run_follow_commenters
+                and follow_commenters_accounts > 0
+                and follow_commenters_per_account > 0
+            ):
+                budget = phase_budget("follows", 0.25)
+                if (
+                    stopped()
+                    or time_is_up()
+                    or phase_is_over(follow_commenters_deadline)
+                ):
+                    sink.add(
+                        "info",
+                        message="Skipping target-commenter follows.",
+                    )
+                elif budget <= 0:
+                    sink.add(
+                        "info",
+                        message=(
+                            "Follow budget reached; skipping "
+                            "target-commenter follows."
+                        ),
+                    )
+                else:
+                    source_accounts = target_users
+                    if not source_accounts:
+                        source_accounts = (
+                            followed_candidates(
+                                "target-commenter follows",
+                                follow_commenters_deadline,
+                            )
+                            or []
+                        )
+                        if source_accounts:
+                            sink.add(
+                                "info",
+                                message=(
+                                    "No username targets configured; using "
+                                    "followed accounts as commenter sources."
+                                ),
+                            )
+                    sample = (
+                        random.sample(
+                            source_accounts,
+                            min(
+                                len(source_accounts),
+                                follow_commenters_accounts,
+                                max(1, budget),
+                            ),
+                        )
+                        if source_accounts
+                        else []
+                    )
+                    if not sample:
+                        sink.add(
+                            "info",
+                            message=(
+                                "No target accounts available for "
+                                "target-commenter follows."
+                            ),
+                        )
+                    else:
+                        sink.add(
+                            "info",
+                            message=(
+                                "Following up to "
+                                f"{follow_commenters_per_account} commenter(s) "
+                                f"from recent posts of {len(sample)} target "
+                                "account(s)."
+                            ),
+                        )
+                        followed_before_phase = (
+                            _as_int(getattr(instapy, "followed", 0)) or 0
+                        )
+                        instapy.set_do_follow(enabled=True, percentage=100)
+                        instapy.set_do_comment(enabled=False)
+                        instapy.set_do_like(enabled=False)
+                        instapy.set_do_story(enabled=False)
+                        # Follow validation should honour the private-account
+                        # filter; hashtag posts themselves still skip it.
+                        instapy.set_skip_users(
+                            skip_private=skip_private_accounts
+                        )
+                        try:
+                            for target in sample:
+                                used = (
+                                    (
+                                        _as_int(
+                                            getattr(instapy, "followed", 0)
+                                        )
+                                        or 0
+                                    )
+                                    - followed_before_phase
+                                )
+                                remaining_budget = budget - used
+                                if (
+                                    stopped()
+                                    or time_is_up()
+                                    or phase_is_over(
+                                        follow_commenters_deadline
+                                    )
+                                    or remaining_budget <= 0
+                                ):
+                                    break
+                                per_target = max(
+                                    1,
+                                    min(
+                                        follow_commenters_per_account,
+                                        max(1, budget // max(1, len(sample))),
+                                        remaining_budget,
+                                    ),
+                                )
+                                try:
+                                    instapy.follow_commenters(
+                                        [target],
+                                        amount=per_target,
+                                        daysold=follow_commenters_days,
+                                        max_pic=follow_commenters_posts,
+                                        sleep_delay=0,
+                                    )
+                                except Exception as exc:  # noqa: BLE001
+                                    sink.add(
+                                        "error",
+                                        message=(
+                                            "Following the commenters of "
+                                            f"@{target} failed: {exc}"
+                                        ),
+                                    )
+                                    logger.exception(
+                                        "Hashtag engagement "
+                                        "follow-commenters failed for %s",
+                                        target,
+                                    )
+                        finally:
+                            instapy.set_skip_users(skip_private=False)
+                            restore_default_actions()
+                advance()
+
+            # 4) DM people who commented on the targets' recent posts. Each
+            # message references a randomly selected post from the same page.
+            if (
+                run_dm_commenters
+                and dm_commenters_accounts > 0
+                and dm_commenters_per_run > 0
+                and dms_per_day > 0
+            ):
+                if (
+                    stopped()
+                    or time_is_up()
+                    or phase_is_over(dm_commenters_deadline)
+                ):
+                    sink.add(
+                        "info",
+                        message="Skipping target-commenter DMs.",
+                    )
+                else:
+                    try:
+                        dm_sent_today = instapy.dm_sent_today()
+                    except Exception:  # noqa: BLE001 - optional history file
+                        dm_sent_today = 0
+                    dm_today_left = max(0, dms_per_day - dm_sent_today)
+                    total_budget = min(dm_commenters_per_run, dm_today_left)
+                    if total_budget <= 0:
+                        sink.add(
+                            "info",
+                            message=(
+                                "Daily DM limit reached; skipping "
+                                "target-commenter DMs."
+                            ),
+                        )
+                    else:
+                        source_accounts = target_users
+                        if not source_accounts:
+                            source_accounts = (
+                                followed_candidates(
+                                    "target-commenter DMs",
+                                    dm_commenters_deadline,
+                                )
+                                or []
+                            )
+                            if source_accounts:
+                                sink.add(
+                                    "info",
+                                    message=(
+                                        "No username targets configured; using "
+                                        "followed accounts as DM sources."
+                                    ),
+                                )
+                        sample = (
+                            random.sample(
+                                source_accounts,
+                                min(
+                                    len(source_accounts),
+                                    dm_commenters_accounts,
+                                    total_budget,
+                                ),
+                            )
+                            if source_accounts
+                            else []
+                        )
+                        if not sample:
+                            sink.add(
+                                "info",
+                                message=(
+                                    "No target accounts available for "
+                                    "target-commenter DMs."
+                                ),
+                            )
+                        else:
+                            sink.add(
+                                "info",
+                                message=(
+                                    "Sending up to "
+                                    f"{total_budget} direct message(s) to "
+                                    "commenters of "
+                                    f"{len(sample)} target account(s)."
+                                ),
+                            )
+                            dmed_before = (
+                                _as_int(getattr(instapy, "dmed", 0)) or 0
+                            )
+                            instapy.set_do_follow(enabled=False)
+                            instapy.set_do_comment(enabled=False)
+                            instapy.set_do_like(enabled=False)
+                            instapy.set_do_story(enabled=False)
+                            try:
+                                per_target = max(
+                                    1,
+                                    math.ceil(
+                                        total_budget / max(1, len(sample))
+                                    ),
+                                )
+                                for target in sample:
+                                    sent_so_far = (
+                                        (
+                                            _as_int(
+                                                getattr(instapy, "dmed", 0)
+                                            )
+                                            or 0
+                                        )
+                                        - dmed_before
+                                    )
+                                    remaining = total_budget - sent_so_far
+                                    if (
+                                        stopped()
+                                        or time_is_up()
+                                        or phase_is_over(
+                                            dm_commenters_deadline
+                                        )
+                                        or remaining <= 0
+                                    ):
+                                        break
+                                    try:
+                                        instapy.dm_commenters(
+                                            [target],
+                                            amount=min(per_target, remaining),
+                                            daysold=dm_commenters_days,
+                                            max_pic=dm_commenters_posts,
+                                            message_template=dm_message_template,
+                                            sleep_delay=90,
+                                            max_per_day=dms_per_day,
+                                        )
+                                    except Exception as exc:  # noqa: BLE001
+                                        sink.add(
+                                            "error",
+                                            message=(
+                                                "DMing the commenters of "
+                                                f"@{target} failed: {exc}"
+                                            ),
+                                        )
+                                        logger.exception(
+                                            "Hashtag engagement DM-commenters "
+                                            "failed for %s",
+                                            target,
+                                        )
+                            finally:
+                                restore_default_actions()
+                            dmed_after = (
+                                _as_int(getattr(instapy, "dmed", 0)) or 0
+                            )
+                            sink.add(
+                                "info",
+                                message=(
+                                    "Sent "
+                                    f"{max(0, dmed_after - dmed_before)} "
+                                    "direct message(s) to commenters."
+                                ),
+                            )
+                advance()
+
+            # 5) Follow back people who recently followed this account.
+            if run_follow_back and follow_back_amount > 0:
+                budget = phase_budget("follows", 0.25)
+                amount = min(follow_back_amount, budget)
+                if (
+                    stopped()
+                    or time_is_up()
+                    or phase_is_over(follow_back_deadline)
+                ):
+                    sink.add("info", message="Skipping follow-back task.")
+                elif amount <= 0:
+                    sink.add(
+                        "info",
+                        message="Follow budget reached; skipping follow-back.",
+                    )
+                else:
+                    sink.add(
+                        "info",
+                        message=(
+                            "Checking recent followers and following back up "
+                            f"to {amount} account(s)."
+                        ),
+                    )
+                    instapy.set_do_follow(enabled=True, percentage=100)
+                    instapy.set_do_comment(enabled=False)
+                    instapy.set_do_like(enabled=False)
+                    instapy.set_do_story(enabled=False)
+                    try:
+                        followers = (
+                            instapy.grab_followers(
+                                username=username,
+                                amount=max(50, amount * 5),
+                                live_match=True,
+                                store_locally=True,
+                            )
+                            or []
+                        )
+                        following = (
+                            instapy.grab_following(
+                                username=username,
+                                amount=max(
+                                    200, min(1000, amount * 20)
+                                ),
+                                live_match=True,
+                                store_locally=True,
+                            )
+                            or []
+                        )
+                        following_set = set(following)
+                        candidates = [
+                            person
+                            for person in followers
+                            if person
+                            and person != username
+                            and person not in following_set
+                        ]
+                        random.shuffle(candidates)
+                        candidates = candidates[:amount]
+                        if not candidates:
+                            sink.add(
+                                "info",
+                                message=(
+                                    "No new followers to follow back right "
+                                    "now."
+                                ),
+                            )
+                        else:
+                            instapy.follow_by_list(
+                                candidates, times=1, sleep_delay=0
+                            )
+                    except Exception as exc:  # noqa: BLE001
+                        sink.add(
+                            "error",
+                            message=f"Follow-back task failed: {exc}",
+                        )
+                        logger.exception(
+                            "Hashtag engagement follow-back failed"
+                        )
+                    finally:
+                        restore_default_actions()
+                advance()
+
+            # 6) Watch stories of followed accounts.
+            if run_stories and story_accounts > 0:
+                if stopped() or time_is_up() or phase_is_over(stories_deadline):
+                    sink.add("info", message="Skipping stories.")
+                else:
+                    candidates = followed_candidates(
+                        "story watching", stories_deadline
+                    )
+                    if candidates:
+                        sample = candidates[:story_accounts]
+                        like_note = " and liking them" if like_stories else ""
+                        # Reserve most of the like budget for recent posts,
+                        # comments and hashtags; a long story feed must not
+                        # consume the whole hourly quota on its own.
+                        story_like_budget = (
+                            phase_budget("likes", 0.20)
+                            if like_stories
+                            else 0
+                        )
+                        stories_liked_before = (
+                            _as_int(getattr(instapy, "stories_liked", 0)) or 0
+                        )
+                        sink.add(
+                            "info",
+                            message=(
+                                f"Watching stories of up to {len(sample)} "
+                                f"followed account(s){like_note}."
+                            ),
+                        )
+                        for account in sample:
+                            story_likes_used = (
+                                (
+                                    _as_int(
+                                        getattr(instapy, "stories_liked", 0)
+                                    )
+                                    or 0
+                                )
+                                - stories_liked_before
+                            )
+                            if stopped() or phase_is_over(stories_deadline):
+                                sink.add(
+                                    "info",
+                                    message="Story time budget reached; stopping.",
+                                )
+                                break
+                            account_like_cap = (
+                                max(
+                                    0,
+                                    story_like_budget - story_likes_used,
+                                )
+                                if like_stories
+                                else None
+                            )
+                            account_like = bool(
+                                like_stories and (account_like_cap or 0) > 0
+                            )
+                            try:
+                                instapy.story_by_users(
+                                    [account],
+                                    like=account_like,
+                                    max_likes=(
+                                        account_like_cap if account_like else None
+                                    ),
+                                )
+                            except Exception as exc:  # noqa: BLE001
+                                sink.add(
+                                    "error",
+                                    message=(
+                                        f"Story task failed for "
+                                        f"@{account}: {exc}"
+                                    ),
+                                )
+                                logger.exception(
+                                    "Hashtag engagement stories failed for %s",
+                                    account,
+                                )
+                            if getattr(
+                                instapy, "story_phase_exhausted", False
+                            ):
+                                sink.add(
+                                    "info",
+                                    message=(
+                                        "Instagram rate limited story requests; "
+                                        "stopping the story phase."
+                                    ),
+                                )
+                                break
+                advance()
+
+            # 7) Like every other recent post of followed accounts.
+            if (
+                run_recent_posts
+                and recent_post_accounts > 0
+                and recent_posts_per_account > 0
+            ):
+                allowance = remaining_allowance()
+                like_budget = phase_budget("likes", 0.30)
+                if stopped() or time_is_up() or phase_is_over(recent_deadline):
+                    sink.add("info", message="Skipping recent post likes.")
+                elif allowance["likes"] <= 0 or like_budget <= 0:
+                    sink.add(
+                        "info",
+                        message="Like budget reached; skipping recent post likes.",
+                    )
+                else:
+                    candidates = followed_candidates(
+                        "recent post likes", recent_deadline
+                    )
+                    if candidates:
+                        # Never start more accounts than the phase like
+                        # budget, otherwise the last accounts would get likes
+                        # past the daily/hourly safety cap.
+                        target_accounts = min(
+                            recent_post_accounts, max(1, like_budget)
+                        )
+                        sample = candidates[:target_accounts]
+                        per_account = max(
+                            1,
+                            min(
+                                recent_posts_per_account,
+                                like_budget // max(1, len(sample)),
+                            ),
+                        )
+                        sink.add(
+                            "info",
+                            message=(
+                                "Liking every other recent post of up to "
+                                f"{len(sample)} followed account(s) "
+                                f"({per_account} like(s) each)."
+                            ),
+                        )
+                        # This phase only likes: never follow or comment on
+                        # the posts it visits.
+                        instapy.set_do_follow(enabled=False)
+                        instapy.set_do_comment(enabled=False)
+                        try:
+                            for account in sample:
+                                if stopped() or phase_is_over(recent_deadline):
+                                    sink.add(
+                                        "info",
+                                        message=(
+                                            "Recent-post time budget reached; "
+                                            "stopping."
+                                        ),
+                                    )
+                                    break
+                                if remaining_allowance()["likes"] <= 0:
+                                    sink.add(
+                                        "info",
+                                        message=(
+                                            "Daily like cap reached; stopping "
+                                            "recent post likes."
+                                        ),
+                                    )
+                                    break
+                                try:
+                                    instapy.like_by_users(
+                                        usernames=[account],
+                                        amount=per_account,
+                                        randomize=False,
+                                        alternate=True,
+                                    )
+                                except Exception as exc:  # noqa: BLE001
+                                    sink.add(
+                                        "error",
+                                        message=(
+                                            f"Recent post likes failed for "
+                                            f"@{account}: {exc}"
+                                        ),
+                                    )
+                                    logger.exception(
+                                        "Hashtag engagement recent post likes "
+                                        "failed for %s",
+                                        account,
+                                    )
+                        finally:
+                            restore_default_actions()
+                advance()
+
+            # 8) Like comments on followed accounts and reply to some.
+            if run_comments and like_comments_accounts > 0:
+                allowance = remaining_allowance()
+                like_budget = phase_budget("likes", 0.15)
+                if stopped() or time_is_up() or phase_is_over(comments_deadline):
+                    sink.add("info", message="Skipping comment engagement.")
+                elif allowance["likes"] <= 0 or like_budget <= 0:
+                    sink.add(
+                        "info",
+                        message=(
+                            "Like budget reached; skipping comment engagement."
+                        ),
+                    )
+                else:
+                    candidates = followed_candidates(
+                        "comment engagement", comments_deadline
+                    )
+                    if candidates:
+                        # A post like plus at least one comment like makes a
+                        # useful comment-engagement unit, so never start more
+                        # accounts than the phase budget can cover.
+                        sample_size = min(
+                            like_comments_accounts,
+                            len(candidates),
+                            max(1, like_budget // 2),
+                        )
+                        sample = candidates[:sample_size]
+                        per_account_budget = max(
+                            2, like_budget // max(1, len(sample))
+                        )
+                        sink.add(
+                            "info",
+                            message=(
+                                f"Comment engagement: liking up to "
+                                f"{like_comments_per_post} comment(s) per post "
+                                f"on {like_comments_posts} recent post(s) of "
+                                f"{len(sample)} followed account(s)."
+                            ),
+                        )
+                        for account in sample:
+                            if stopped() or phase_is_over(comments_deadline):
+                                sink.add(
+                                    "info",
+                                    message=(
+                                        "Comment engagement time budget "
+                                        "reached; stopping."
+                                    ),
+                                )
+                                break
+                            if remaining_allowance()["likes"] <= 0:
+                                sink.add(
+                                    "info",
+                                    message=(
+                                        "Daily like cap reached; stopping "
+                                        "comment engagement."
+                                    ),
+                                )
+                                break
+                            try:
+                                instapy.interact_by_comments(
+                                    usernames=[account],
+                                    posts_amount=like_comments_posts,
+                                    comments_per_post=like_comments_per_post,
+                                    reply=reply_percentage > 0,
+                                    interact=False,
+                                    randomize=True,
+                                    max_likes=per_account_budget,
+                                )
+                            except Exception as exc:  # noqa: BLE001
+                                sink.add(
+                                    "error",
+                                    message=(
+                                        f"Comment engagement failed for "
+                                        f"@{account}: {exc}"
+                                    ),
+                                )
+                                logger.exception(
+                                    "Hashtag engagement comment task failed "
+                                    "for %s",
+                                    account,
+                                )
+                advance()
+
+            # 9) Engage the target accounts' recent posts.
+            if (
+                run_engage_users
+                and engage_users_accounts > 0
+                and engage_users_posts > 0
+            ):
+                budget = phase_budget("likes", 0.10)
+                if (
+                    stopped()
+                    or time_is_up()
+                    or phase_is_over(engage_users_deadline)
+                ):
+                    sink.add("info", message="Skipping target engagement.")
+                elif budget <= 0:
+                    sink.add(
+                        "info",
+                        message="Like budget reached; skipping target engagement.",
+                    )
+                else:
+                    source_accounts = target_users
+                    if not source_accounts:
+                        source_accounts = (
+                            followed_candidates(
+                                "target engagement",
+                                engage_users_deadline,
+                            )
+                            or []
+                        )
+                        if source_accounts:
+                            sink.add(
+                                "info",
+                                message=(
+                                    "No username targets configured; engaging "
+                                    "with followed accounts instead."
+                                ),
+                            )
+                    sample_size = min(
+                        len(source_accounts),
+                        engage_users_accounts,
+                        max(1, budget),
+                    )
+                    sample = (
+                        random.sample(source_accounts, sample_size)
+                        if sample_size > 0
+                        else []
+                    )
+                    if not sample:
+                        sink.add(
+                            "info",
+                            message=(
+                                "No target accounts available for target "
+                                "engagement."
+                            ),
+                        )
+                    else:
+                        per_account = max(
+                            1,
+                            min(
+                                engage_users_posts,
+                                budget // max(1, len(sample)),
+                            ),
+                        )
+                        sink.add(
+                            "info",
+                            message=(
+                                f"Interacting with up to {per_account} recent "
+                                f"post(s) of {len(sample)} target account(s)."
+                            ),
+                        )
+                        # Posts are the focus here; story handling stays in
+                        # the dedicated stories task.
+                        instapy.set_do_story(enabled=False)
+                        try:
+                            for account in sample:
+                                if stopped() or phase_is_over(
+                                    engage_users_deadline
+                                ):
+                                    break
+                                if remaining_allowance()["likes"] <= 0:
+                                    break
+                                try:
+                                    instapy.interact_by_users(
+                                        [account],
+                                        amount=per_account,
+                                        randomize=True,
+                                    )
+                                except Exception as exc:  # noqa: BLE001
+                                    sink.add(
+                                        "error",
+                                        message=(
+                                            f"Target engagement failed for "
+                                            f"@{account}: {exc}"
+                                        ),
+                                    )
+                                    logger.exception(
+                                        "Hashtag engagement target engagement "
+                                        "failed for %s",
+                                        account,
+                                    )
+                        finally:
+                            restore_default_actions()
+                advance()
+
+            # 10) Follow posters found under the hashtags, without liking.
+            if run_follow_by_tags:
+                budget = phase_budget("follows", 0.30)
+                if (
+                    stopped()
+                    or time_is_up()
+                    or phase_is_over(follow_by_tags_deadline)
+                ):
+                    sink.add("info", message="Skipping follow-by-hashtags.")
+                elif budget <= 0:
+                    sink.add(
+                        "info",
+                        message=(
+                            "Follow budget reached; skipping "
+                            "follow-by-hashtags."
+                        ),
+                    )
+                else:
+                    sink.add(
+                        "info",
+                        message=(
+                            "Following posters from hashtags (up to "
+                            f"{budget} follow(s))."
+                        ),
+                    )
+                    followed_before_phase = (
+                        _as_int(getattr(instapy, "followed", 0)) or 0
+                    )
+                    instapy.set_do_follow(enabled=True, percentage=100)
+                    instapy.set_do_comment(enabled=False)
+                    instapy.set_do_like(enabled=False)
+                    instapy.set_do_story(enabled=False)
+                    try:
+                        tags = list(hashtags)
+                        random.shuffle(tags)
+                        for tag in tags:
+                            used = (
+                                (
+                                    _as_int(
+                                        getattr(instapy, "followed", 0)
+                                    )
+                                    or 0
+                                )
+                                - followed_before_phase
+                            )
+                            remaining_budget = budget - used
+                            if (
+                                stopped()
+                                or time_is_up()
+                                or phase_is_over(follow_by_tags_deadline)
+                                or remaining_budget <= 0
+                            ):
+                                break
+                            try:
+                                instapy.follow_by_tags(
+                                    [quote(tag, safe="")],
+                                    amount=min(
+                                        follow_by_tags_candidates,
+                                        remaining_budget,
+                                    ),
+                                    skip_top_posts=not bool(
+                                        settings.get("includeTopPosts")
+                                    ),
+                                    randomize=True,
+                                )
+                            except Exception as exc:  # noqa: BLE001
+                                sink.add(
+                                    "error",
+                                    message=(
+                                        f"Follow-by-hashtags failed for "
+                                        f"#{tag}: {exc}"
+                                    ),
+                                    detail={"hashtag": tag},
+                                )
+                                logger.exception(
+                                    "Hashtag engagement follow-by-tags "
+                                    "failed for #%s",
+                                    tag,
+                                )
+                    finally:
+                        restore_default_actions()
+                advance()
+
+            # 11) Post direct comments instead of relying on random hashtag
+            # comments. Target users are preferred; followed accounts are a
+            # fallback when no username targets are configured.
+            if run_direct_comments and direct_comment_posts_per_run > 0:
+                budget = phase_budget("comments", 0.75)
+                amount = min(direct_comment_posts_per_run, budget)
+                if (
+                    stopped()
+                    or time_is_up()
+                    or phase_is_over(direct_comments_deadline)
+                ):
+                    sink.add("info", message="Skipping direct comments.")
+                elif amount <= 0:
+                    sink.add(
+                        "info",
+                        message=(
+                            "Comment budget reached; skipping direct comments."
+                        ),
+                    )
+                else:
+                    if target_users:
+                        candidates = list(target_users)
+                        random.shuffle(candidates)
+                    else:
+                        candidates = followed_candidates(
+                            "direct comments", direct_comments_deadline
+                        )
+                    if candidates:
+                        sample_size = min(
+                            direct_comment_accounts,
+                            len(candidates),
+                            max(1, amount),
+                        )
+                        sample = candidates[:sample_size]
+                        per_account = max(
+                            1,
+                            min(
+                                amount,
+                                math.ceil(amount / max(1, len(sample))),
+                            ),
+                        )
+                        sink.add(
+                            "info",
+                            message=(
+                                f"Posting up to {amount} direct comment(s) "
+                                f"across {len(sample)} account(s)."
+                            ),
+                        )
+                        commented_before_phase = (
+                            _as_int(getattr(instapy, "commented", 0)) or 0
+                        )
+                        instapy.set_do_follow(enabled=False)
+                        instapy.set_do_comment(enabled=True, percentage=100)
+                        instapy.set_do_like(enabled=False)
+                        instapy.set_do_story(enabled=False)
+                        try:
+                            for account in sample:
+                                used = (
+                                    (
+                                        _as_int(
+                                            getattr(instapy, "commented", 0)
+                                        )
+                                        or 0
+                                    )
+                                    - commented_before_phase
+                                )
+                                remaining_budget = amount - used
+                                if (
+                                    stopped()
+                                    or phase_is_over(direct_comments_deadline)
+                                    or remaining_budget <= 0
+                                ):
+                                    break
+                                try:
+                                    instapy.comment_by_users(
+                                        [account],
+                                        amount=min(
+                                            per_account, remaining_budget
+                                        ),
+                                        randomize=True,
+                                    )
+                                except Exception as exc:  # noqa: BLE001
+                                    sink.add(
+                                        "error",
+                                        message=(
+                                            f"Direct comments failed for "
+                                            f"@{account}: {exc}"
+                                        ),
+                                    )
+                                    logger.exception(
+                                        "Hashtag engagement direct comments "
+                                        "failed for %s",
+                                        account,
+                                    )
+                        finally:
+                            restore_default_actions()
+                advance()
+
+            # 12) Rotate through hashtags with whatever time is left.
             if run_hashtags:
                 for index, tag in enumerate(hashtags, 1):
                     if stopped():
                         break
-                    if time_is_up():
+                    if time_is_up() or phase_is_over(hashtag_deadline):
                         sink.add(
                             "info",
-                            message=(
-                                f"Run time limit of {max_run_minutes} minutes "
-                                "reached. Stopping hashtags."
-                            ),
+                            message="Run time budget reached. Stopping hashtags.",
                         )
                         break
                     allowance = remaining_allowance()
-                    if min(allowance.values()) <= 0:
+                    if allowance["likes"] <= 0:
                         sink.add(
                             "info",
-                            message=(
-                                "Daily safety cap reached "
-                                f"(likes {allowance['likes']}, comments "
-                                f"{allowance['comments']}, follows "
-                                f"{allowance['follows']}). Stopping hashtags."
-                            ),
+                            message="Daily like cap reached; stopping hashtags.",
                         )
                         break
 
@@ -1243,82 +2589,29 @@ class JobRunner:
 
                     is_last = index == len(hashtags)
                     group_finished = chunk_size > 0 and index % chunk_size == 0
-                    if not is_last and group_finished and not stopped():
+                    if (
+                        not is_last
+                        and group_finished
+                        and not stopped()
+                        and not phase_is_over(hashtag_deadline)
+                    ):
                         pause = random.uniform(
                             chunk_pause_min * 60, chunk_pause_max * 60
                         )
-                        sink.add(
-                            "info",
-                            message=f"Pausing {pause:.0f} seconds before the next group.",
+                        remaining = max(
+                            0.0, hashtag_deadline - time.monotonic()
                         )
-                        _sleep_with_stop(pause, stopped)
-
-            # 3) Watch stories of followed accounts.
-            if run_stories and story_accounts > 0:
-                if stopped() or time_is_up():
-                    sink.add("info", message="Skipping stories.")
-                else:
-                    candidates = followed_candidates("story watching")
-                    if candidates:
-                        sample = candidates[:story_accounts]
-                        sink.add(
-                            "info",
-                            message=(
-                                f"Watching stories of up to {len(sample)} "
-                                "followed account(s)."
-                            ),
-                        )
-                        try:
-                            instapy.story_by_users(sample)
-                        except Exception as exc:  # noqa: BLE001
+                        # Never sleep past the run budget.
+                        pause = min(pause, max(0.0, remaining - 30))
+                        if pause >= 5:
                             sink.add(
-                                "error",
-                                message=f"Story task failed: {exc}",
+                                "info",
+                                message=(
+                                    f"Pausing {pause:.0f} seconds before the "
+                                    "next group."
+                                ),
                             )
-                            logger.exception("Hashtag engagement stories failed")
-                advance()
-
-            # 4) Like comments on followed accounts and reply to some.
-            if run_comments and like_comments_accounts > 0:
-                allowance = remaining_allowance()
-                if stopped() or time_is_up():
-                    sink.add("info", message="Skipping comment engagement.")
-                elif allowance["likes"] <= 0:
-                    sink.add(
-                        "info",
-                        message="Daily like cap reached; skipping comment engagement.",
-                    )
-                else:
-                    candidates = followed_candidates("comment engagement")
-                    if candidates:
-                        sample = candidates[:like_comments_accounts]
-                        sink.add(
-                            "info",
-                            message=(
-                                f"Comment engagement: liking up to "
-                                f"{like_comments_per_post} comment(s) per post "
-                                f"on {like_comments_posts} recent post(s) of "
-                                f"{len(sample)} followed account(s)."
-                            ),
-                        )
-                        try:
-                            instapy.interact_by_comments(
-                                usernames=sample,
-                                posts_amount=like_comments_posts,
-                                comments_per_post=like_comments_per_post,
-                                reply=reply_percentage > 0,
-                                interact=False,
-                                randomize=True,
-                            )
-                        except Exception as exc:  # noqa: BLE001
-                            sink.add(
-                                "error",
-                                message=f"Comment engagement failed: {exc}",
-                            )
-                            logger.exception(
-                                "Hashtag engagement comment task failed"
-                            )
-                advance()
+                            _sleep_with_stop(pause, stopped)
         finally:
             if growth_state is not None:
                 growth_state["active"] = False
@@ -1345,23 +2638,7 @@ class JobRunner:
         ignore_users = list(settings.get("ignoreUsers") or [])
         dont_include = list(settings.get("dontIncludeUsers") or [])
 
-        delay_min = int(settings.get("actionDelayMinSec") or 2)
-        delay_max = int(settings.get("actionDelayMaxSec") or delay_min)
-        if delay_max < delay_min:
-            delay_max = delay_min
-
-        instapy.set_action_delays(
-            enabled=True,
-            like=delay_min,
-            comment=delay_min,
-            follow=delay_min,
-            unfollow=delay_min,
-            story=delay_min,
-            randomize=True,
-            random_range_from=delay_min,
-            random_range_to=delay_max,
-            safety_match=False,
-        )
+        _apply_action_delays(instapy, settings)
 
         instapy.set_do_like(
             enabled=bool(settings.get("likeByTags", True)), percentage=100
@@ -1434,12 +2711,18 @@ class JobRunner:
     def _build_report(
         self, instapy: Any, sink: EventSink, extra: dict[str, Any]
     ) -> dict[str, Any]:
+        post_likes = _as_int(getattr(instapy, "liked_img", 0)) or 0
+        story_likes = _as_int(getattr(instapy, "stories_liked", 0)) or 0
+        comment_likes = _as_int(getattr(instapy, "liked_comments", 0)) or 0
         stats = {
-            "likes": _as_int(getattr(instapy, "liked_img", 0)) or 0,
+            # Story and comment likes are real likes and count toward the
+            # daily budget and dashboard.
+            "likes": post_likes + story_likes + comment_likes,
             "follows": _as_int(getattr(instapy, "followed", 0)) or 0,
             "unfollows": _as_int(getattr(instapy, "unfollowed", 0)) or 0,
             "comments": _as_int(getattr(instapy, "commented", 0)) or 0,
             "stories": _as_int(getattr(instapy, "stories_watched", 0)) or 0,
+            "dms": _as_int(getattr(instapy, "dmed", 0)) or 0,
             "errors": sink.counts.get("error", 0),
         }
         return {
@@ -1447,6 +2730,7 @@ class JobRunner:
             "followers": _as_int(getattr(instapy, "followed_by", 0)),
             "following": _as_int(getattr(instapy, "following_num", 0)),
             "posts": None,
+            "storiesLiked": story_likes,
             **extra,
         }
 

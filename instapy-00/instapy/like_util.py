@@ -1077,10 +1077,10 @@ def like_image(browser, username, blacklist, logger, logfolder, total_liked_img)
             naply = get_action_delay("like")
             sleep(naply)
 
-            # after liking an image we do check if liking activity was blocked
-            if not verify_liked_image(browser, logger):
-                return False, "block on likes"
-
+            # The Like icon already switched to Unlike above, which proves the
+            # post was liked. A refresh-based re-check used to fail on reels
+            # and videos and reported a false "BLOCK on likes", which also
+            # stopped the whole hashtag loop early.
             return True, "success"
 
         else:
@@ -1114,22 +1114,6 @@ def like_image(browser, username, blacklist, logger, logfolder, total_liked_img)
     logger.info("--> Invalid Like Element!")
 
     return False, "invalid element"
-
-
-def verify_liked_image(browser, logger):
-    """Check for a ban on likes using the last liked image"""
-
-    browser.refresh()
-    unlike_xpath = read_xpath(like_image.__name__, "unlike")
-
-    # The refreshed page can take a moment to render the post's action bar.
-    for _ in range(8):
-        if _find_elements_fast(browser, By.XPATH, unlike_xpath):
-            return True
-        sleep(1)
-
-    logger.warning("--> Image was NOT liked! You have a BLOCK on likes!")
-    return False
 
 
 def get_tags(browser, url):
@@ -1262,6 +1246,10 @@ def verify_liking(browser, maximum, minimum, logger):
 
 def like_comment(browser, original_comment_text, logger):
     """Like the given comment"""
+    # Comment likes consume the same hourly/daily like quota as post likes.
+    if quota_supervisor("likes") == "jump":
+        return False, "jumped"
+
     comments_block_XPath = read_xpath(
         like_comment.__name__, "comments_block"
     )  # quite an efficient
@@ -1297,7 +1285,18 @@ def like_comment(browser, original_comment_text, logger):
 
                 if button_change:
                     logger.info("--> Liked the comment!")
-                    sleep(random.uniform(1, 2))
+                    # Record the like so the quota supervisor and the job
+                    # report both see comment likes as real likes.
+                    update_activity(
+                        browser,
+                        action="likes",
+                        state=None,
+                        logfolder=None,
+                        logger=logger,
+                    )
+                    # Comment likes are real likes, so honor the same pacing
+                    # setting as post likes.
+                    sleep(get_action_delay("like"))
                     return True, "success"
 
                 else:

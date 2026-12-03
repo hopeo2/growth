@@ -18,7 +18,9 @@ from sys import platform
 
 import requests
 from selenium import webdriver
+from selenium.webdriver.common.action_chains import ActionChains
 from selenium.webdriver.common.by import By
+from selenium.webdriver.common.keys import Keys
 
 try:
     from pyvirtualdisplay import Display
@@ -43,8 +45,11 @@ from .comment_util import (
     process_comments,
 )
 from .commenters_util import (
+    extract_commenters,
+    extract_commenters_and_posts,
     extract_information,
     get_photo_urls_from_profile,
+    render_dm_message,
     users_liked,
 )
 from .constants import MEDIA_PHOTO, MEDIA_VIDEO
@@ -112,6 +117,14 @@ from .util import (
     web_address_navigator,
 )
 from .xpath import read_xpath
+
+# Story lookups are cheap, but Instagram throttles them aggressively when many
+# accounts are watched in a row. Back off progressively and abandon the phase
+# instead of hammering the API account after account (which only deepens the
+# rate limit and risks a temporary block).
+STORY_RATE_LIMIT_MAX_CONSECUTIVE = 3
+STORY_RATE_LIMIT_BACKOFF_BASE = 30
+STORY_RATE_LIMIT_BACKOFF_MAX = 300
 
 
 class InstaPy:
@@ -218,6 +231,10 @@ class InstaPy:
         self.already_Visited = 0
         self.stories_watched = 0
         self.reels_watched = 0
+        self.stories_liked = 0
+        self.story_rate_limit_streak = 0
+        self.story_phase_exhausted = False
+        self.dmed = 0
 
         self.follow_times = 1
         self.share_times = 1
@@ -234,6 +251,8 @@ class InstaPy:
         self.do_story = False
         self.story_percentage = 0
         self.story_simulate = False
+        self.do_story_like = False
+        self.story_like_percentage = 100
         self.smart_hashtags = []
         self.smart_location_hashtags = []
 
@@ -599,7 +618,12 @@ class InstaPy:
         return self
 
     def set_do_story(
-        self, enabled: bool = False, percentage: int = 0, simulate: bool = False
+        self,
+        enabled: bool = False,
+        percentage: int = 0,
+        simulate: bool = False,
+        like: bool = False,
+        like_percentage: int = 100,
     ):
         """
         configure stories
@@ -607,6 +631,8 @@ class InstaPy:
         percentage: how much to watch
         simulate: if True, we will simulate watching (faster),
                   but nothing will be seen on the browser window
+        like: like the stories that are watched
+        like_percentage: how many watched stories to like (0-100)
         """
         if self.aborting:
             return self
@@ -614,6 +640,8 @@ class InstaPy:
         self.do_story = enabled
         self.story_percentage = min(percentage, 100)
         self.story_simulate = simulate
+        self.do_story_like = like
+        self.story_like_percentage = min(max(like_percentage, 0), 100)
 
         return self
 
@@ -963,8 +991,13 @@ class InstaPy:
                 "Following commenters of '{}' from {} pictures in last {} "
                 "days...\nScrapping wall..".format(username, max_pic, daysold)
             )
-            commenters = extract_information(
-                self.browser, username, daysold, max_pic, self.logger
+            commenters = extract_commenters(
+                self.browser,
+                username,
+                daysold,
+                max_pic,
+                self.logger,
+                login=self.username,
             )
 
             if len(commenters) > 0:
@@ -1038,6 +1071,438 @@ class InstaPy:
             self.logger.info("Commented: {}".format(commented))
             self.logger.info("Inappropriate: {}".format(inap_img))
 
+        return self
+
+    def _dm_history_path(self):
+        return os.path.join(self.logfolder, "dm_history.json")
+
+    def _load_dm_history(self):
+        """Load the per-account record of users who already received a DM."""
+        try:
+            with open(self._dm_history_path(), "r", encoding="utf-8") as handle:
+                data = json.load(handle)
+        except (OSError, ValueError):
+            return []
+        return data if isinstance(data, list) else []
+
+    def _save_dm_history(self, entries):
+        path = self._dm_history_path()
+        try:
+            os.makedirs(self.logfolder, exist_ok=True)
+            temporary = path + ".tmp"
+            with open(temporary, "w", encoding="utf-8") as handle:
+                json.dump(entries[-5000:], handle, ensure_ascii=False)
+            os.replace(temporary, path)
+        except OSError as exc:
+            self.logger.warning("Could not save DM history: %s", exc)
+
+    def dm_sent_today(self):
+        today = datetime.now().strftime("%Y-%m-%d")
+        return sum(
+            1
+            for entry in self._load_dm_history()
+            if str(entry.get("at", "")).startswith(today)
+        )
+
+    def _find_visible(self, selector):
+        try:
+            elements = self.browser.find_elements(By.CSS_SELECTOR, selector)
+        except WebDriverException:
+            return None
+        for element in elements:
+            try:
+                if element.is_displayed():
+                    return element
+            except WebDriverException:
+                continue
+        return None
+
+    def _type_and_send_dm(self, composer, message):
+        """Type a message into the open DM composer and submit it."""
+        inserted = False
+        try:
+            inserted = bool(
+                self.browser.execute_script(
+                    """
+                    const editor = arguments[0];
+                    const text = arguments[1];
+                    if (!editor) return false;
+                    editor.focus();
+                    try {
+                        return document.execCommand(
+                            'insertText', false, text
+                        );
+                    } catch (error) {
+                        return false;
+                    }
+                    """,
+                    composer,
+                    message,
+                )
+            )
+        except WebDriverException:
+            inserted = False
+
+        if not inserted:
+            # Fallback for editors that ignore execCommand.
+            try:
+                ActionChains(self.browser).move_to_element(composer).click().perform()
+                composer.send_keys(message)
+            except WebDriverException:
+                return False
+        sleep(1.5)
+
+        try:
+            send_buttons = self.browser.find_elements(
+                By.XPATH, "//*[@aria-label='Send']"
+            )
+        except WebDriverException:
+            send_buttons = []
+        for button in send_buttons:
+            try:
+                if button.is_displayed():
+                    self.browser.execute_script(
+                        "arguments[0].click()", button
+                    )
+                    return True
+            except WebDriverException:
+                continue
+
+        fresh = self._find_visible(
+            "div[contenteditable='true'][role='textbox'], textarea"
+        )
+        if fresh is None:
+            return False
+        try:
+            fresh.send_keys(Keys.ENTER)
+        except WebDriverException:
+            return False
+        return True
+
+    def send_direct_message(self, username: str, message: str) -> bool:
+        """Open a new DM thread with `username` and send `message`."""
+        if self.aborting or not username or not message:
+            return False
+
+        username = username.strip().lstrip("@")
+        if not username or username.lower() == (self.username or "").lower():
+            return False
+
+        try:
+            web_address_navigator(
+                self.browser, "https://www.instagram.com/direct/new/"
+            )
+            # Dismiss the notifications prompt if Instagram shows it.
+            try:
+                for button in self.browser.find_elements(
+                    By.XPATH, "//button[normalize-space(.)='Not Now']"
+                ):
+                    if button.is_displayed():
+                        self.browser.execute_script(
+                            "arguments[0].click()", button
+                        )
+                        sleep(1)
+                        break
+            except WebDriverException:
+                pass
+
+            search = None
+            for _ in range(10):
+                search = self._find_visible(
+                    "input[name='searchInput'], input[placeholder='Search']"
+                )
+                if search is not None:
+                    break
+                sleep(1)
+            if search is None:
+                self.logger.warning(
+                    "DM search box not found; cannot message '%s'.", username
+                )
+                return False
+
+            # A notification prompt can cover the search box and React can
+            # replace the input while focusing it, so type into the active
+            # element instead of holding a WebDriver element handle.
+            clicked = None
+            for attempt in range(2):
+                self.browser.execute_script(
+                    "const input = document.querySelector("
+                    "\"input[name='searchInput'], input[placeholder='Search']\");"
+                    "if (input) input.focus();"
+                )
+                sleep(0.5)
+                ActionChains(self.browser).send_keys(username).perform()
+                sleep(4)
+
+                clicked = self.browser.execute_script(
+                    """
+                    const wanted = arguments[0].toLowerCase();
+                    const candidates = [...document.querySelectorAll(
+                        'button,[role=button]'
+                    )].filter((element) => {
+                        const text = (element.innerText || '').toLowerCase();
+                        return text.split('\\n').map((line) => line.trim())
+                            .includes(wanted);
+                    });
+                    if (!candidates.length) return null;
+                    candidates.sort((a, b) =>
+                        (a.innerText || '').length - (b.innerText || '').length
+                    );
+                    candidates[0].click();
+                    return candidates[0].innerText.slice(0, 80);
+                    """,
+                    username,
+                )
+                if clicked:
+                    break
+                # Clear a partial query before the second attempt.
+                self.browser.execute_script(
+                    "const input = document.querySelector("
+                    "\"input[name='searchInput'], input[placeholder='Search']\");"
+                    "if (input) { input.focus(); input.select(); }"
+                )
+                ActionChains(self.browser).send_keys(Keys.BACKSPACE).perform()
+                sleep(1)
+            if not clicked:
+                self.logger.info("No DM recipient found for '%s'.", username)
+                return False
+            sleep(4)
+
+            composer = None
+            for _ in range(10):
+                composer = self._find_visible(
+                    "div[contenteditable='true'][role='textbox'], textarea"
+                )
+                if composer is not None:
+                    break
+                sleep(1)
+            if composer is None:
+                # Some layouts select the recipient and show a Next/Chat
+                # button instead of opening the thread immediately.
+                for label in ("Next", "Chat"):
+                    try:
+                        buttons = self.browser.find_elements(
+                            By.XPATH,
+                            f"//button[normalize-space(.)='{label}']"
+                            f" | //div[@role='button' and "
+                            f"normalize-space(.)='{label}']",
+                        )
+                    except WebDriverException:
+                        buttons = []
+                    clicked_next = False
+                    for button in buttons:
+                        try:
+                            if button.is_displayed() and button.is_enabled():
+                                self.browser.execute_script(
+                                    "arguments[0].click()", button
+                                )
+                                clicked_next = True
+                                break
+                        except WebDriverException:
+                            continue
+                    if clicked_next:
+                        sleep(3)
+                        composer = self._find_visible(
+                            "div[contenteditable='true'][role='textbox'],"
+                            " textarea"
+                        )
+                        if composer is not None:
+                            break
+            if composer is None:
+                self.logger.warning(
+                    "DM composer did not open for '%s'.", username
+                )
+                return False
+
+            # Guard against messaging a similarly named account: the opened
+            # thread must link to the exact username we searched for.
+            verified = False
+            try:
+                verified = bool(
+                    self.browser.execute_script(
+                        """
+                        const wanted = '/' + arguments[0].toLowerCase() + '/';
+                        return [...document.querySelectorAll('a[href]')]
+                            .some((anchor) => {
+                                try {
+                                    return new URL(anchor.href)
+                                        .pathname.toLowerCase() === wanted;
+                                } catch (error) {
+                                    return false;
+                                }
+                            });
+                        """,
+                        username,
+                    )
+                )
+            except WebDriverException:
+                verified = False
+            if not verified:
+                self.logger.warning(
+                    "Could not verify the DM thread for '%s'; skipping.",
+                    username,
+                )
+                return False
+
+            if not self._type_and_send_dm(composer, message):
+                return False
+
+            # The composer clears when Instagram accepts the message. Check
+            # its contents inside the browser: sending Persian text or emoji
+            # back through ChromeDriver can produce malformed JSON escapes.
+            for _ in range(10):
+                sleep(1)
+                fresh = self._find_visible(
+                    "div[contenteditable='true'][role='textbox'], textarea"
+                )
+                if fresh is None:
+                    return True
+                try:
+                    empty = self.browser.execute_script(
+                        """
+                        const editor = arguments[0];
+                        if (!editor) return true;
+                        const value = editor.value !== undefined
+                            ? editor.value
+                            : editor.innerText;
+                        return !value || !value.trim();
+                        """,
+                        fresh,
+                    )
+                except WebDriverException:
+                    return True
+                if empty:
+                    return True
+            self.logger.warning(
+                "DM to '%s' may not have been submitted.", username
+            )
+            return False
+        except (NoSuchElementException, WebDriverException) as exc:
+            self.logger.warning("Could not send DM to '%s': %s", username, exc)
+            return False
+
+    def dm_commenters(
+        self,
+        usernames: list,
+        amount: int = 4,
+        daysold: int = 365,
+        max_pic: int = 3,
+        message_template: str = "",
+        sleep_delay: int = 90,
+        max_per_day: int = 20,
+    ):
+        """DM people who commented on recent posts of the given profiles.
+
+        Each message references a randomly selected recent post from the same
+        profile. Users already in the per-account DM history are skipped and
+        the daily limit is enforced across runs.
+        """
+        if self.aborting:
+            return self
+
+        highlight_print(
+            self.username, "Starting to DM commenters..", "feature", "info",
+            self.logger,
+        )
+
+        if not isinstance(usernames, list):
+            usernames = [usernames]
+
+        history = self._load_dm_history()
+        messaged = {
+            (entry.get("username") or "").lower()
+            for entry in history
+            if entry.get("username")
+        }
+        today_count = self.dm_sent_today()
+        remaining = max(0, max_per_day - today_count)
+        if remaining <= 0:
+            self.logger.info(
+                "Daily DM limit reached (%s); skipping DMs.", max_per_day
+            )
+            return self
+
+        sent = 0
+        for target in usernames:
+            if self.aborting or sent >= amount or sent >= remaining:
+                break
+
+            self.logger.info(
+                "Collecting commenters of '%s' for direct messages.", target
+            )
+            commenters, post_links = extract_commenters_and_posts(
+                self.browser,
+                target,
+                daysold,
+                max_pic,
+                self.logger,
+                login=self.username,
+            )
+            if not commenters:
+                self.logger.info("No commenters to message for '%s'.", target)
+                continue
+            if not post_links:
+                self.logger.info("No recent posts to reference for '%s'.", target)
+                continue
+
+            random.shuffle(commenters)
+            failures = 0
+            for commenter in commenters:
+                if self.aborting or sent >= amount or sent >= remaining:
+                    break
+                key = commenter.lower()
+                if key in messaged:
+                    continue
+
+                post_url = random.choice(post_links)
+                message = render_dm_message(
+                    message_template, target, post_url, commenter
+                )
+                if self.send_direct_message(commenter, message):
+                    sent += 1
+                    self.dmed += 1
+                    messaged.add(key)
+                    history.append(
+                        {
+                            "username": commenter,
+                            "target": target,
+                            "post_url": post_url,
+                            "at": datetime.now().isoformat(timespec="seconds"),
+                        }
+                    )
+                    self._save_dm_history(history)
+                    self.logger.info(
+                        "DM sent to '%s' from '@%s'! %s",
+                        commenter,
+                        target,
+                        post_url,
+                    )
+                    if sleep_delay and sent < amount and sent < remaining:
+                        pause = random.randint(
+                            max(1, int(sleep_delay * 0.8)),
+                            max(2, int(sleep_delay * 1.4)),
+                        )
+                        self.logger.info(
+                            "Waiting %s seconds before the next DM.", pause
+                        )
+                        sleep(pause)
+                else:
+                    failures += 1
+                    self.logger.info(
+                        "Could not DM '%s'; trying the next commenter.",
+                        commenter,
+                    )
+                    # A target whose commenters mostly block DMs should not
+                    # consume the whole run with failed navigations.
+                    if failures >= max(6, amount * 3):
+                        self.logger.info(
+                            "Too many DM failures for '%s'; moving on.",
+                            target,
+                        )
+                        break
+            sleep(1)
+
+        self.logger.info("Finished DMing commenters. Sent: %s", sent)
         return self
 
     def follow_likers(
@@ -2002,6 +2467,216 @@ class InstaPy:
 
         return self
 
+    def comment_by_users(
+        self,
+        usernames: list = None,
+        amount: int = 5,
+        randomize: bool = False,
+        media: str = None,
+    ):
+        """Comment on recent posts of the given users without liking them.
+
+        This mirrors ``comment_by_locations`` but works with username targets.
+        It is used by the direct-comment phase so comments do not depend on a
+        like succeeding first.
+        """
+        if self.aborting:
+            return self
+
+        if amount <= 0:
+            return self
+
+        if not isinstance(usernames, list):
+            usernames = [usernames]
+
+        usernames = usernames or []
+        commented = 0
+        followed = 0
+        inap_img = 0
+        not_valid_users = 0
+        msg = None
+        self.quotient_breach = False
+
+        for index, username in enumerate(usernames):
+            if self.quotient_breach or self.aborting:
+                break
+
+            self.logger.info("User [{}/{}]".format(index + 1, len(usernames)))
+            self.logger.info("--> {}".format(username.encode("utf-8")))
+
+            try:
+                links = get_links_for_username(
+                    self.browser,
+                    self.username,
+                    username,
+                    amount,
+                    self.logger,
+                    self.logfolder,
+                    randomize,
+                    media,
+                )
+            except NoSuchElementException:
+                self.logger.error("Element not found, skipping this username")
+                continue
+
+            if links is False:
+                continue
+
+            if randomize:
+                random.shuffle(links)
+            links = links[:amount]
+
+            for i, link in enumerate(links):
+                if self.aborting:
+                    break
+
+                if (
+                    self.jumps["consequent"]["comments"]
+                    >= self.jumps["limit"]["comments"]
+                ):
+                    self.logger.warning(
+                        "--> Comment quotient reached its peak!\t~leaving "
+                        "Comment-By-Users activity\n"
+                    )
+                    self.quotient_breach = True
+                    self.jumps["consequent"]["comments"] = 0
+                    break
+
+                self.logger.info("Comment# [{}/{}]".format(i + 1, len(links)))
+                self.logger.info(link)
+
+                try:
+                    inappropriate, user_name, is_video, reason, scope = check_link(
+                        self.browser,
+                        link,
+                        self.dont_like,
+                        self.mandatory_words,
+                        self.mandatory_language,
+                        self.is_mandatory_character,
+                        self.mandatory_character,
+                        self.check_character_set,
+                        self.ignore_if_contains,
+                        self.logger,
+                        self.max_post_age_days,
+                    )
+                    if inappropriate:
+                        self.logger.info(
+                            "--> Image not commented: {}".format(
+                                reason.encode("utf-8")
+                            )
+                        )
+                        inap_img += 1
+                        continue
+
+                    validation, details = self.validate_user_call(user_name)
+                    if validation is not True:
+                        self.logger.info(details)
+                        not_valid_users += 1
+                        continue
+
+                    web_address_navigator(self.browser, link)
+
+                    commenting = (
+                        random.randint(0, 100) <= self.comment_percentage
+                    )
+                    following = (
+                        random.randint(0, 100) <= self.follow_percentage
+                    )
+
+                    if not commenting:
+                        self.logger.info(
+                            "--> Image not commented: skipping out of given "
+                            "comment percentage"
+                        )
+                        continue
+
+                    checked_img = True
+                    temp_comments = []
+                    if self.use_clarifai:
+                        try:
+                            (
+                                checked_img,
+                                temp_comments,
+                                clarifai_tags,
+                            ) = self.query_clarifai()
+                        except Exception as err:
+                            self.logger.error(
+                                "Image check error: {}".format(err)
+                            )
+
+                    if (
+                        self.do_comment
+                        and user_name not in self.dont_include
+                        and checked_img
+                        and commenting
+                    ):
+                        comments = self.comments + (
+                            self.video_comments
+                            if is_video
+                            else self.photo_comments
+                        )
+                        success = process_comments(
+                            comments,
+                            temp_comments,
+                            self.delimit_commenting,
+                            self.max_comments,
+                            self.min_comments,
+                            self.comments_mandatory_words,
+                            self.username,
+                            user_name,
+                            self.blacklist,
+                            self.browser,
+                            link,
+                            self.logger,
+                            self.logfolder,
+                        )
+                        if success:
+                            commented += 1
+                            self.jumps["consequent"]["comments"] = 0
+                            if (
+                                self.do_follow
+                                and user_name not in self.dont_include
+                                and following
+                                and not follow_restriction(
+                                    "read",
+                                    user_name,
+                                    self.follow_times,
+                                    self.logger,
+                                )
+                            ):
+                                follow_state, msg = follow_user(
+                                    self.browser,
+                                    "post",
+                                    self.username,
+                                    user_name,
+                                    None,
+                                    self.blacklist,
+                                    self.logger,
+                                    self.logfolder,
+                                )
+                                if follow_state is True:
+                                    followed += 1
+                        elif msg == "jumped":
+                            self.jumps["consequent"]["comments"] += 1
+                    else:
+                        self.logger.info("--> Not commented")
+                        sleep(1)
+
+                except NoSuchElementException as err:
+                    self.logger.error("Invalid Page: {}".format(err))
+
+        self.logger.info("Commented: {}".format(commented))
+        self.logger.info("Followed: {}".format(followed))
+        self.logger.info("Inappropriate: {}".format(inap_img))
+        self.logger.info("Not valid users: {}\n".format(not_valid_users))
+
+        self.followed += followed
+        self.commented += commented
+        self.inap_img += inap_img
+        self.not_valid_users += not_valid_users
+
+        return self
+
     def like_by_tags(
         self,
         tags: list = None,
@@ -2338,9 +3013,18 @@ class InstaPy:
         amount: int = 10,
         randomize: bool = False,
         media: str = None,
+        alternate: bool = False,
     ):
-        """Likes some amounts of images for each usernames"""
+        """Likes some amounts of images for each usernames.
+
+        With ``alternate`` enabled, the most recent posts are fetched and only
+        every other one is liked. A random start position is used, so repeated
+        runs do not always like the exact same set of posts.
+        """
         if self.aborting:
+            return self
+
+        if amount <= 0:
             return self
 
         if not isinstance(usernames, list):
@@ -2388,21 +3072,31 @@ class InstaPy:
                     not_valid_users += 1
                     continue
 
+            # Alternating likes need twice as many links as the desired like
+            # count, then every other one is kept.
+            fetch_amount = amount * 2 if alternate else amount
             try:
                 links = get_links_for_username(
                     self.browser,
                     self.username,
                     username,
-                    amount,
+                    fetch_amount,
                     self.logger,
                     self.logfolder,
-                    randomize,
+                    False if alternate else randomize,
                     media,
                 )
 
             except NoSuchElementException:
                 self.logger.error("Element not found, skipping this username")
                 continue
+
+            if links is not False and alternate:
+                offset = random.randint(0, 1)
+                links = links[offset::2][:amount]
+                self.logger.info(
+                    "Liking every other recent post (start offset {}).".format(offset)
+                )
 
             if (
                 self.do_follow
@@ -5686,6 +6380,7 @@ class InstaPy:
         interact: bool = False,
         randomize: bool = False,
         media: str = None,
+        max_likes=None,
     ):
         """
          Like comments of people on posts, reply to them
@@ -5719,6 +6414,9 @@ class InstaPy:
 
         overall_posts_count = 0
         self.quotient_breach = False
+        # Post likes and comment likes both consume the like budget. The
+        # caller can cap this feature so it does not starve later phases.
+        likes_used = 0
         like_failures_tracker = {
             "consequent": {"post_likes": 0, "comment_likes": 0},
             "limit": {"post_likes": 5, "comment_likes": 10},
@@ -5825,6 +6523,10 @@ class InstaPy:
                     self.inap_img += 1
                     continue
 
+                if max_likes is not None and likes_used >= max_likes:
+                    self.quotient_breach = True
+                    break
+
                 # go go!
                 per_post_liked_comments = 0
                 per_post_replied_to_comments = 0
@@ -5857,6 +6559,7 @@ class InstaPy:
                 if image_like_state is True:
                     like_failures_tracker["consequent"]["post_likes"] = 0
                     self.liked_img += 1
+                    likes_used += 1
 
                 elif msg == "already liked":
                     self.already_liked += 1
@@ -5872,9 +6575,17 @@ class InstaPy:
                     like_failures_tracker["consequent"]["post_likes"] += 1
                     continue
 
+                if max_likes is not None and likes_used >= max_likes:
+                    self.quotient_breach = True
+                    break
+
                 # perfect! now going to work with comments...
                 for commenter, comment in comment_data:
                     if per_post_liked_comments >= comments_per_post:
+                        break
+
+                    elif max_likes is not None and likes_used >= max_likes:
+                        self.quotient_breach = True
                         break
 
                     elif (
@@ -5903,12 +6614,18 @@ class InstaPy:
                         self.browser, comment, self.logger
                     )
                     if comment_like_state is not True:
+                        if msg == "jumped":
+                            # Like quota reached; leave the whole feature
+                            # instead of retrying every remaining comment.
+                            self.quotient_breach = True
+                            break
                         like_failures_tracker["consequent"]["comment_likes"] += 1
                         continue
 
                     else:
                         per_post_interacted_commenters.append(commenter)
                         self.liked_comments += 1
+                        likes_used += 1
                         per_user_liked_comments += 1
                         per_post_liked_comments += 1
                         like_failures_tracker["consequent"]["comment_likes"] = 0
@@ -6312,10 +7029,53 @@ class InstaPy:
             except Exception as err:
                 self.logger.error("Failed for {} with Error {}".format(pod_post, err))
 
-    def story_by_tags(self, tags: list = None):
-        """Watch stories for specific tag(s)"""
-        if self.aborting:
+    def _handle_story_rate_limit(self, result):
+        """Back off after a rate-limited story request.
+
+        Returns ``True`` when the consecutive limit was hit and the whole
+        story phase should stop; ``False`` otherwise. A successful (or merely
+        empty) request resets the streak.
+        """
+        if result.get("status") != "rate_limited":
+            self.story_rate_limit_streak = 0
+            return False
+
+        self.story_rate_limit_streak += 1
+        if self.story_rate_limit_streak >= STORY_RATE_LIMIT_MAX_CONSECUTIVE:
+            self.story_phase_exhausted = True
+            self.logger.warning(
+                "Stopping story phase after {} consecutive rate-limited "
+                "requests".format(self.story_rate_limit_streak)
+            )
+            return True
+
+        # 30s, 60s, ... with a hard ceiling so a long run is not stalled.
+        delay = min(
+            STORY_RATE_LIMIT_BACKOFF_BASE
+            * (2 ** (self.story_rate_limit_streak - 1)),
+            STORY_RATE_LIMIT_BACKOFF_MAX,
+        )
+        retry_after = result.get("retry_after")
+        if retry_after:
+            delay = max(delay, retry_after)
+        delay = min(delay, STORY_RATE_LIMIT_BACKOFF_MAX)
+        self.logger.info(
+            "Story request was rate limited; waiting {}s before continuing "
+            "(consecutive {}/{})".format(
+                delay,
+                self.story_rate_limit_streak,
+                STORY_RATE_LIMIT_MAX_CONSECUTIVE,
+            )
+        )
+        time.sleep(delay)
+        return False
+
+    def story_by_tags(self, tags: list = None, like: bool = None):
+        """Watch (and optionally like) stories for specific tag(s)."""
+        if self.aborting or self.story_phase_exhausted:
             return self
+
+        like_stories = self.do_story_like if like is None else like
 
         if tags is None:
             self.logger.info("No Tags set")
@@ -6334,20 +7094,34 @@ class InstaPy:
                 )
 
                 try:
-                    reels = watch_story(
-                        self.browser, tag, self.logger, "tag", self.story_simulate
+                    result = watch_story(
+                        self.browser,
+                        tag,
+                        self.logger,
+                        "tag",
+                        simulate=self.story_simulate,
+                        like=like_stories,
+                        like_percentage=self.story_like_percentage,
+                        logfolder=self.logfolder,
                     )
                 except NoSuchElementException:
                     self.logger.info("No stories skipping this tag")
+                    self.story_rate_limit_streak = 0
                     continue
+                if self._handle_story_rate_limit(result):
+                    break
+                reels = result.get("reels", 0)
+                self.stories_liked += result.get("liked", 0)
                 if reels > 0:
                     self.stories_watched += 1
                     self.reels_watched += reels
 
-    def story_by_users(self, users: list = None):
-        """Watch stories for specific user(s)"""
-        if self.aborting:
+    def story_by_users(self, users: list = None, like: bool = None, max_likes=None):
+        """Watch (and optionally like) stories for specific user(s)."""
+        if self.aborting or self.story_phase_exhausted:
             return self
+
+        like_stories = self.do_story_like if like is None else like
 
         if users is None:
             self.logger.info("No users passed to story_by_users")
@@ -6366,12 +7140,25 @@ class InstaPy:
                 )
 
                 try:
-                    reels = watch_story(
-                        self.browser, user, self.logger, "user", self.story_simulate
+                    result = watch_story(
+                        self.browser,
+                        user,
+                        self.logger,
+                        "user",
+                        simulate=self.story_simulate,
+                        like=like_stories,
+                        like_percentage=self.story_like_percentage,
+                        max_likes=max_likes,
+                        logfolder=self.logfolder,
                     )
                 except NoSuchElementException:
                     self.logger.info("No stories skipping this user")
+                    self.story_rate_limit_streak = 0
                     continue
+                if self._handle_story_rate_limit(result):
+                    break
+                reels = result.get("reels", 0)
+                self.stories_liked += result.get("liked", 0)
                 if reels > 0:
                     self.stories_watched += 1
                     self.reels_watched += reels

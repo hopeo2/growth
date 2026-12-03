@@ -68,6 +68,7 @@ export const activityActionEnum = pgEnum("activity_action", [
 	"unfollow",
 	"comment",
 	"story",
+	"dm",
 	"login",
 	"info",
 	"warning",
@@ -183,7 +184,7 @@ export const growthSettings = pgTable(
 			.notNull()
 			.references(() => instagramAccounts.id, { onDelete: "cascade" })
 			.unique(),
-		enabled: boolean("enabled").notNull().default(false),
+		enabled: boolean("enabled").notNull().default(true),
 
 		/**
 		 * Which automation engine runs the job. `hashtag_engagement` mirrors
@@ -210,50 +211,144 @@ export const growthSettings = pgTable(
 		hashtagStoriesTaskEnabled: boolean("hashtag_stories_task_enabled")
 			.notNull()
 			.default(true),
+		/** Like the stories that the stories task watches. */
+		likeStories: boolean("like_stories").notNull().default(true),
+		/** Like alternating recent posts of followed accounts. */
+		hashtagRecentPostsTaskEnabled: boolean("hashtag_recent_posts_task_enabled")
+			.notNull()
+			.default(true),
 		/** Include the script's built-in Persian hashtag list. */
 		useBuiltInHashtags: boolean("use_built_in_hashtags")
 			.notNull()
+			.default(false),
+		/** Follow the followers of the target accounts. */
+		hashtagFollowFollowersTaskEnabled: boolean(
+			"hashtag_follow_followers_task_enabled",
+		)
+			.notNull()
 			.default(true),
+		followFollowersAccounts: integer("follow_followers_accounts")
+			.notNull()
+			.default(3),
+		followFollowersPerAccount: integer("follow_followers_per_account")
+			.notNull()
+			.default(5),
+		/** Follow people who commented on the target accounts' recent posts. */
+		hashtagFollowCommentersTaskEnabled: boolean(
+			"hashtag_follow_commenters_task_enabled",
+		)
+			.notNull()
+			.default(true),
+		followCommentersAccounts: integer("follow_commenters_accounts")
+			.notNull()
+			.default(3),
+		followCommentersPerAccount: integer("follow_commenters_per_account")
+			.notNull()
+			.default(3),
+		followCommentersPosts: integer("follow_commenters_posts")
+			.notNull()
+			.default(3),
+		followCommentersDays: integer("follow_commenters_days")
+			.notNull()
+			.default(365),
+		/**
+		 * Send a direct message to people who commented on the target
+		 * accounts' recent posts. The message references a randomly selected
+		 * post from the same target page.
+		 */
+		hashtagDmCommentersTaskEnabled: boolean(
+			"hashtag_dm_commenters_task_enabled",
+		)
+			.notNull()
+			.default(false),
+		dmCommentersAccounts: integer("dm_commenters_accounts")
+			.notNull()
+			.default(3),
+		dmCommentersPerRun: integer("dm_commenters_per_run").notNull().default(4),
+		dmCommentersPosts: integer("dm_commenters_posts").notNull().default(3),
+		dmCommentersDays: integer("dm_commenters_days").notNull().default(365),
+		dmMessageTemplate: text("dm_message_template")
+			.notNull()
+			.default(
+				"سلام 👋 این پست @{account} رو دیدم، شاید برات جالب باشه:\n{post_url}",
+			),
+		dmsPerDay: integer("dms_per_day").notNull().default(20),
+		/** Follow back people who recently followed this account. */
+		hashtagFollowBackTaskEnabled: boolean("hashtag_follow_back_task_enabled")
+			.notNull()
+			.default(true),
+		followBackAmount: integer("follow_back_amount").notNull().default(10),
+		/** Like/comment/follow the target accounts' recent posts. */
+		hashtagEngageUsersTaskEnabled: boolean("hashtag_engage_users_task_enabled")
+			.notNull()
+			.default(true),
+		engageUsersAccounts: integer("engage_users_accounts").notNull().default(3),
+		engageUsersPosts: integer("engage_users_posts").notNull().default(2),
+		/** Follow posters from hashtags independently of the like loop. */
+		hashtagFollowByTagsTaskEnabled: boolean(
+			"hashtag_follow_by_tags_task_enabled",
+		)
+			.notNull()
+			.default(true),
+		followByTagsCandidates: integer("follow_by_tags_candidates")
+			.notNull()
+			.default(10),
+		/** Post comments on target/followed accounts' recent posts. */
+		hashtagDirectCommentsTaskEnabled: boolean(
+			"hashtag_direct_comments_task_enabled",
+		)
+			.notNull()
+			.default(true),
+		directCommentAccounts: integer("direct_comment_accounts")
+			.notNull()
+			.default(3),
+		directCommentPostsPerRun: integer("direct_comment_posts_per_run")
+			.notNull()
+			.default(4),
 
 		/**
 		 * Hashtag engagement pacing. These mirror the script's command-line
 		 * options and are ignored by classic mode.
 		 */
-		postsPerHashtag: integer("posts_per_hashtag").notNull().default(1),
+		postsPerHashtag: integer("posts_per_hashtag").notNull().default(2),
 		candidatesPerHashtag: integer("candidates_per_hashtag")
 			.notNull()
-			.default(5),
+			.default(10),
 		includeTopPosts: boolean("include_top_posts").notNull().default(false),
-		unfollowAfterDays: integer("unfollow_after_days").notNull().default(3),
-		replyPercentage: integer("reply_percentage").notNull().default(30),
+		unfollowAfterDays: integer("unfollow_after_days").notNull().default(7),
+		replyPercentage: integer("reply_percentage").notNull().default(50),
 		likeCommentsAccounts: integer("like_comments_accounts")
 			.notNull()
-			.default(3),
-		likeCommentsPosts: integer("like_comments_posts").notNull().default(1),
+			.default(6),
+		likeCommentsPosts: integer("like_comments_posts").notNull().default(2),
 		likeCommentsPerPost: integer("like_comments_per_post").notNull().default(2),
-		storyAccounts: integer("story_accounts").notNull().default(5),
-		maxLikesHourly: integer("max_likes_hourly").notNull().default(25),
-		maxCommentsHourly: integer("max_comments_hourly").notNull().default(5),
-		maxFollowsHourly: integer("max_follows_hourly").notNull().default(10),
-		maxUnfollowsHourly: integer("max_unfollows_hourly").notNull().default(10),
-		maxRunMinutes: integer("max_run_minutes").notNull().default(45),
-		minHoursBetweenRuns: integer("min_hours_between_runs").notNull().default(3),
+		storyAccounts: integer("story_accounts").notNull().default(10),
+		recentPostAccounts: integer("recent_post_accounts").notNull().default(10),
+		recentPostsPerAccount: integer("recent_posts_per_account")
+			.notNull()
+			.default(3),
+		maxLikesHourly: integer("max_likes_hourly").notNull().default(30),
+		maxCommentsHourly: integer("max_comments_hourly").notNull().default(8),
+		maxFollowsHourly: integer("max_follows_hourly").notNull().default(12),
+		maxUnfollowsHourly: integer("max_unfollows_hourly").notNull().default(12),
+		maxRunMinutes: integer("max_run_minutes").notNull().default(60),
+		minHoursBetweenRuns: integer("min_hours_between_runs").notNull().default(2),
 		chunkSize: integer("chunk_size").notNull().default(4),
 		chunkPauseMin: integer("chunk_pause_min").notNull().default(2),
 		chunkPauseMax: integer("chunk_pause_max").notNull().default(4),
 
 		// Daily budget
-		runsPerDay: integer("runs_per_day").notNull().default(4),
-		likesPerDay: integer("likes_per_day").notNull().default(100),
-		followsPerDay: integer("follows_per_day").notNull().default(40),
+		runsPerDay: integer("runs_per_day").notNull().default(6),
+		likesPerDay: integer("likes_per_day").notNull().default(150),
+		followsPerDay: integer("follows_per_day").notNull().default(60),
 		unfollowsPerDay: integer("unfollows_per_day").notNull().default(40),
-		commentsPerDay: integer("comments_per_day").notNull().default(15),
-		storiesPerDay: integer("stories_per_day").notNull().default(20),
+		commentsPerDay: integer("comments_per_day").notNull().default(24),
+		storiesPerDay: integer("stories_per_day").notNull().default(100),
 
 		// Per-run behaviour
 		interactionsPerRun: integer("interactions_per_run").notNull().default(30),
-		followPercentage: integer("follow_percentage").notNull().default(80),
-		commentPercentage: integer("comment_percentage").notNull().default(50),
+		followPercentage: integer("follow_percentage").notNull().default(100),
+		commentPercentage: integer("comment_percentage").notNull().default(75),
 		comments: jsonb("comments").$type<string[]>().notNull().default([]),
 		/** Replies used by hashtag engagement's comment-like task. */
 		replies: jsonb("replies").$type<string[]>().notNull().default([]),
@@ -272,17 +367,17 @@ export const growthSettings = pgTable(
 			.$type<string[]>()
 			.notNull()
 			.default([]),
-		minFollowers: integer("min_followers"),
+		minFollowers: integer("min_followers").default(50),
 		maxFollowers: integer("max_followers"),
 		minFollowing: integer("min_following"),
-		maxFollowing: integer("max_following"),
+		maxFollowing: integer("max_following").default(5000),
 		/**
 		 * Only follow accounts whose follower/following counts differ by at
 		 * most this many. Null disables the filter. Applies to follows only,
 		 * never to likes, comments or stories.
 		 */
 		maxFollowDifference: integer("max_follow_difference").default(5000),
-		maxPostAgeDays: integer("max_post_age_days").default(7),
+		maxPostAgeDays: integer("max_post_age_days").default(14),
 		skipPrivateAccounts: boolean("skip_private_accounts")
 			.notNull()
 			.default(true),
@@ -423,6 +518,7 @@ export const accountStatsDaily = pgTable(
 		unfollows: integer("unfollows").notNull().default(0),
 		comments: integer("comments").notNull().default(0),
 		stories: integer("stories").notNull().default(0),
+		dms: integer("dms").notNull().default(0),
 		errors: integer("errors").notNull().default(0),
 		followers: integer("followers"),
 		following: integer("following"),
@@ -450,16 +546,16 @@ export const serviceSettings = pgTable("service_settings", {
 	maintenanceMode: boolean("maintenance_mode").notNull().default(false),
 	registrationOpen: boolean("registration_open").notNull().default(true),
 	maxAccountsPerUser: integer("max_accounts_per_user").notNull().default(3),
-	defaultLikesPerDay: integer("default_likes_per_day").notNull().default(100),
+	defaultLikesPerDay: integer("default_likes_per_day").notNull().default(150),
 	defaultFollowsPerDay: integer("default_follows_per_day")
 		.notNull()
-		.default(40),
+		.default(60),
 	defaultUnfollowsPerDay: integer("default_unfollows_per_day")
 		.notNull()
 		.default(40),
 	defaultCommentsPerDay: integer("default_comments_per_day")
 		.notNull()
-		.default(15),
+		.default(24),
 	updatedAt: timestamp("updated_at", { withTimezone: true })
 		.notNull()
 		.defaultNow(),

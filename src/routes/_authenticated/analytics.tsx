@@ -46,6 +46,7 @@ const ACTION_COLORS: Record<string, string> = {
 	unfollow: "#f59e0b",
 	comment: "#0ea5e9",
 	story: "#8b5cf6",
+	dm: "#14b8a6",
 	error: "#ef4444",
 };
 
@@ -74,6 +75,11 @@ function AnalyticsPage() {
 			label: t({ fa: "نظرها", en: "Comments" }),
 			color: "#0ea5e9",
 		},
+		{
+			key: "dms",
+			label: t({ fa: "پیام‌های مستقیم", en: "Direct messages" }),
+			color: "#14b8a6",
+		},
 	];
 
 	const points = data.series.map((day) => ({
@@ -82,6 +88,7 @@ function AnalyticsPage() {
 		follows: day.follows,
 		unfollows: day.unfollows,
 		comments: day.comments,
+		dms: day.dms,
 	}));
 
 	const breakdown = data.breakdown.map((entry) => ({
@@ -247,6 +254,11 @@ function AnalyticsPage() {
 								key: "comments",
 								header: t({ fa: "نظرها", en: "Comments" }),
 								render: (day) => day.comments,
+							},
+							{
+								key: "dms",
+								header: t({ fa: "پیام‌های مستقیم", en: "DMs" }),
+								render: (day) => day.dms,
 							},
 							{
 								key: "errors",

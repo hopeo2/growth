@@ -14,6 +14,7 @@ const activityQuerySchema = z.object({
 				"unfollow",
 				"comment",
 				"story",
+				"dm",
 				"login",
 				"info",
 				"warning",

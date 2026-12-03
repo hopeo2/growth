@@ -17,6 +17,7 @@ export type JobStats = {
 	unfollows?: number;
 	comments?: number;
 	stories?: number;
+	dms?: number;
 	errors?: number;
 };
 
@@ -55,6 +56,7 @@ async function upsertDailyStats(
 		unfollows: sql`${accountStatsDaily.unfollows} + ${stats.unfollows ?? 0}`,
 		comments: sql`${accountStatsDaily.comments} + ${stats.comments ?? 0}`,
 		stories: sql`${accountStatsDaily.stories} + ${stats.stories ?? 0}`,
+		dms: sql`${accountStatsDaily.dms} + ${stats.dms ?? 0}`,
 		errors: sql`${accountStatsDaily.errors} + ${stats.errors ?? 0}`,
 		updatedAt: new Date(),
 	};
@@ -73,6 +75,7 @@ async function upsertDailyStats(
 			unfollows: stats.unfollows ?? 0,
 			comments: stats.comments ?? 0,
 			stories: stats.stories ?? 0,
+			dms: stats.dms ?? 0,
 			errors: stats.errors ?? 0,
 			followers: params.followers,
 			following: params.following,
@@ -118,7 +121,10 @@ export async function applyJobSuccess(
 			.set({
 				status: "active",
 				lastRunAt: new Date(),
-				lastLoginAt: job.type === "login_check" ? new Date() : undefined,
+				// Every successful job type signs in first, so a completed run
+				// also proves the session is valid. Previously only explicit
+				// login checks refreshed this, leaving "Last login" days stale.
+				lastLoginAt: new Date(),
 				lastError: null,
 				...(typeof report.followers === "number"
 					? { followers: report.followers }

@@ -81,10 +81,16 @@ export function LoginStatusCard({
 				en: "Instagram is showing a security check the worker cannot solve. See the card below.",
 			});
 		}
-		if (activeJobStatus === "queued" || activeJobStatus === "running") {
+		if (activeJobStatus === "queued") {
 			return t({
-				fa: "ورود به حساب در حال انجام است. این مرحله اکنون بسیار سریع‌تر از قبل انجام می‌شود.",
-				en: "The account is signing in. This is now much faster than before.",
+				fa: "ورود در صف است و به‌محض آزاد شدن ورکر شروع می‌شود.",
+				en: "The login is queued and will start as soon as the worker is free.",
+			});
+		}
+		if (activeJobStatus === "running") {
+			return t({
+				fa: "ورود به حساب در حال انجام است.",
+				en: "The account is signing in.",
 			});
 		}
 		if (loggedIn) {
@@ -105,6 +111,12 @@ export function LoginStatusCard({
 			return t({
 				fa: "اینستاگرام برای این ورود به تأیید شما نیاز دارد.",
 				en: "Instagram needs you to confirm this login.",
+			});
+		}
+		if (status === "pending" && lastLoginAt) {
+			return t({
+				fa: "رمز عبور جدید ذخیره شد و در انتظار تأیید ورود است.",
+				en: "The new password is saved and waiting to be verified.",
 			});
 		}
 		if (status === "error" || status === "suspended") {

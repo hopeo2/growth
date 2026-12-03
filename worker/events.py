@@ -10,7 +10,9 @@ from .api import ApiError, WorkerApi
 
 FOLLOW_RE = re.compile(r"Followed '(?P<target>[^']+)'!")
 UNFOLLOW_RE = re.compile(r"Unfollowed '(?P<target>[^']+)'!")
+DM_RE = re.compile(r"DM sent to '(?P<target>[^']+)'")
 LIKED_RE = re.compile(r"--> (?P<target>\S+) liked!")
+STORY_LIKED_RE = re.compile(r"Liked story of (?P<target>\S+)")
 
 MAX_EVENTS = 2000
 
@@ -37,8 +39,20 @@ def classify(message: str) -> tuple[str, str | None]:
     if match:
         return "unfollow", match.group("target")
 
+    match = DM_RE.search(message)
+    if match:
+        return "dm", match.group("target")
+
     if "Commented:" in message:
         return "comment", None
+
+    if "Liked the comment!" in message:
+        return "like", None
+
+    match = STORY_LIKED_RE.search(message)
+    if match:
+        target = match.group("target")
+        return "like", target if len(target) <= 200 else None
 
     if "Watching stories" in message or "Watched" in message and "stor" in message:
         return "story", None

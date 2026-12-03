@@ -8,6 +8,7 @@ import time
 from datetime import datetime, timedelta
 from operator import itemgetter
 from time import sleep
+from urllib.parse import urlparse
 
 # import exceptions
 from selenium.common.exceptions import (
@@ -44,6 +45,36 @@ def remove_duplicates_preserving_order(seq):
     seen = set()
     seen_add = seen.add
     return [x for x in seq if not (x in seen or seen_add(x))]
+
+
+def render_dm_message(template, account, post_url, username=""):
+    """Fill a DM template without failing on unknown braces.
+
+    ``{account}`` is the target page, ``{post_url}`` the randomly selected
+    post and ``{username}`` the recipient. If the template forgot the post
+    link, it is appended so every DM still references a real post.
+    """
+    message = (template or "").strip()
+    if "{post_url}" not in message:
+        message = (message + "\n" + (post_url or "")).strip()
+
+    replacements = {
+        "{account}": (account or "").lstrip("@"),
+        "{post_url}": post_url or "",
+        "{username}": username or "",
+    }
+    for placeholder, value in replacements.items():
+        message = message.replace(placeholder, value)
+
+    # Instagram rejects oversized DMs; keep the link intact.
+    if len(message) > 900:
+        if post_url and post_url in message:
+            head = message.replace(post_url, "").strip()
+            room = max(0, 900 - len(post_url) - 1)
+            message = (head[:room].rstrip() + "\n" + post_url).strip()
+        else:
+            message = message[:900]
+    return message
 
 
 def extract_post_info(browser, logger):
@@ -98,6 +129,187 @@ def extract_post_info(browser, logger):
 
     date_time = browser.find_element(By.TAG_NAME, "time").get_attribute("datetime")
     return user_commented_list, date_time
+
+
+def _commenters_from_open_page(browser, owner, login=None):
+    """Read commenter usernames from the page that is currently open.
+
+    Instagram's current post/reel markup no longer guarantees the
+    ``div/ul/li`` comment list that ``extract_post_info`` relies on. Comment
+    authors are still rendered as profile links whose label is the username
+    itself, so use that shape and ignore navigation/profile-owner links.
+    """
+    excluded = {
+        "about",
+        "accounts",
+        "api",
+        "blog",
+        "challenge",
+        "contact",
+        "developer",
+        "direct",
+        "directory",
+        "emails",
+        "explore",
+        "help",
+        "instagram",
+        "jobs",
+        "legal",
+        "lite",
+        "locations",
+        "meta",
+        "p",
+        "popular",
+        "press",
+        "privacy",
+        "reel",
+        "reels",
+        "session",
+        "terms",
+        "threads",
+        "tv",
+        "web",
+    }
+    owner_key = (owner or "").lower()
+    login_key = (login or "").lower()
+    usernames = []
+
+    try:
+        anchors = browser.find_elements(By.CSS_SELECTOR, "a[href]")
+    except (NoSuchElementException, StaleElementReferenceException):
+        return usernames
+
+    for anchor in anchors:
+        try:
+            href = anchor.get_attribute("href") or ""
+            label = (anchor.text or "").strip()
+        except StaleElementReferenceException:
+            continue
+
+        path = urlparse(href).path.strip("/")
+        if not path or "/" in path:
+            continue
+
+        key = path.lower()
+        if key in excluded or key in {owner_key, login_key}:
+            continue
+        if label.lower() != key:
+            continue
+
+        usernames.append(path)
+
+    return usernames
+
+
+def extract_commenters(browser, username, daysold, max_pic, logger, login=None):
+    """Collect usernames of people who commented on recent posts or reels.
+
+    Unlike ``extract_information`` this understands the modern profile grid
+    (reels as well as photo posts) and the current comments markup. It stops
+    once it reaches a post older than ``daysold`` days, so a long-lived
+    profile does not keep the worker busy indefinitely.
+    """
+    commenters, _ = extract_commenters_and_posts(
+        browser, username, daysold, max_pic, logger, login
+    )
+    return commenters
+
+
+def extract_commenters_and_posts(
+    browser, username, daysold, max_pic, logger, login=None
+):
+    """Return ``(commenters, post_links)`` for a profile's recent posts.
+
+    ``post_links`` contains the recent post/reel URLs that were scanned, so
+    callers can reference one of them (for example in a direct message)
+    without visiting the profile again.
+    """
+    if max_pic <= 0:
+        return [], []
+
+    web_address_navigator(browser, "https://www.instagram.com/" + username)
+
+    try:
+        num_of_posts = min(get_number_of_posts(browser), max_pic)
+    except Exception:
+        num_of_posts = max_pic
+    if num_of_posts <= 0:
+        logger.info("No posts found for '%s'.", username)
+        return [], []
+
+    links = []
+    previous_length = -1
+    while len(links) < num_of_posts and len(links) != previous_length:
+        previous_length = len(links)
+        try:
+            anchors = browser.find_elements(By.TAG_NAME, "a")
+        except (NoSuchElementException, StaleElementReferenceException):
+            break
+
+        for anchor in anchors:
+            try:
+                href = anchor.get_attribute("href") or ""
+            except StaleElementReferenceException:
+                continue
+            if any(marker in href for marker in ("/p/", "/reel/", "/tv/")):
+                clean = href.split("?")[0]
+                if clean not in links:
+                    links.append(clean)
+
+        if len(links) >= num_of_posts:
+            break
+
+        try:
+            body = browser.find_element(By.TAG_NAME, "body")
+            body.send_keys(Keys.END)
+        except (NoSuchElementException, StaleElementReferenceException):
+            break
+        sleep(1.5)
+
+    links = links[:num_of_posts]
+    if not links:
+        logger.info("No post links found for '%s'.", username)
+        return [], []
+
+    found = []
+    recent_links = []
+    cutoff = datetime.now() - timedelta(days=max(1, daysold))
+    for link in links:
+        try:
+            web_address_navigator(browser, link)
+            sleep(0.5)
+
+            time_elements = browser.find_elements(By.TAG_NAME, "time")
+            if time_elements:
+                try:
+                    date_of_pic = datetime.strptime(
+                        time_elements[0].get_attribute("datetime"),
+                        "%Y-%m-%dT%H:%M:%S.%fZ",
+                    )
+                except (TypeError, ValueError):
+                    date_of_pic = None
+                if date_of_pic is not None and date_of_pic < cutoff:
+                    logger.info("Old post reached, stopping commenter collection.")
+                    break
+
+            recent_links.append(link)
+
+            if "/p/" in link:
+                web_address_navigator(browser, link.rstrip("/") + "/comments/")
+                sleep(0.5)
+
+            page_users = _commenters_from_open_page(browser, username, login)
+            if page_users:
+                found.extend(page_users)
+            else:
+                logger.info("No commenters found on %s.", link)
+        except (NoSuchElementException, StaleElementReferenceException) as exc:
+            logger.warning("Could not read comments from %s: %s", link, exc)
+
+    counter = collections.Counter(found)
+    # Commenters who engaged with several posts come first.
+    commenters = [name for name, _ in counter.most_common()]
+    return commenters, recent_links
 
 
 def extract_information(browser, username, daysold, max_pic, logger):

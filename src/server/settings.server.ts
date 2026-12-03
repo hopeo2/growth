@@ -9,7 +9,7 @@ type GrowthSettingsInput = z.infer<typeof growthSettingsSchema>;
 
 /**
  * The first migration created every row with these very conservative values.
- * Later defaults were raised to 80% follows / 50% comments and a 5000
+ * Later defaults were raised to 100% follows / 75% comments and a 5000
  * follower-difference limit, but existing rows kept the old numbers, so
  * hashtag-engagement runs followed/commented on only a handful of posts.
  * Upgrade only the untouched legacy combination; an explicit choice is never
@@ -22,8 +22,8 @@ const LEGACY_DEFAULTS = {
 } as const;
 
 const CURRENT_DEFAULTS = {
-	followPercentage: 80,
-	commentPercentage: 50,
+	followPercentage: 100,
+	commentPercentage: 75,
 	maxFollowDifference: 5000,
 } as const;
 

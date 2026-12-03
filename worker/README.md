@@ -32,10 +32,16 @@ shared `CREDENTIALS_ENCRYPTION_KEY`.
 Growth settings choose which engine runs a `growth_run` job:
 
 - **Default — hashtag engagement** (`hashtag_engagement`): mirrors
-  `instapy-00/hashtag_engagement.py`. It rotates through the configured and
-  built-in hashtag lists, optionally unfollows non-followers, watches stories
-  of followed accounts, and likes/replies to their comments. The new controls
-  in the settings page map directly to the script's safety limits.
+  `instapy-00/hashtag_engagement.py` with a broader activity mix. It follows
+  the followers and commenters of your username targets, follows back new
+  followers, watches (and optionally likes) stories of followed accounts,
+  likes every other recent post of followed accounts, likes comments and
+  replies, engages with target accounts' recent posts, follows poster
+  accounts from hashtags, posts direct comments, and finally rotates through
+  the configured hashtags. The controls in the settings page map directly to
+  the script's safety limits. When enabled, it also DMs people who commented
+  on the target accounts' recent posts, referencing a randomly selected post
+  from the same page.
 - **Classic — InstaPy phases** (`classic`): keeps the previous phase list
   (`like_by_tags`, `follow_by_tags`, `interact_by_users`, ...).
 
@@ -135,8 +141,10 @@ nohup python -m worker > worker.log 2>&1 &
    each guarded so one failure doesn't abort the rest.
 5. Progress is reported along the way; events are batched and flushed.
 6. `complete` sends counters read from the InstaPy instance
-   (`liked_img`, `followed`, `unfollowed`, `commented`, `stories_watched`,
-   `followed_by`, `following_num`). The app folds these into daily stats.
+   (`liked_img`, `stories_liked`, `liked_comments`, `followed`, `unfollowed`,
+   `commented`, `stories_watched`, `dmed`, `followed_by`, `following_num`).
+   Story and comment likes are counted as likes and share the like quota; the
+   app folds these into daily stats.
 
 `login_check` and `account_sync` jobs just verify the session and refresh
 follower/following counts.
@@ -150,5 +158,38 @@ follower/following counts.
   ignored.
 - Daily caps (`likesPerDay`, …) are divided by the number of runs per day to get
   a per-run budget. InstaPy's own quota supervisor is the backstop.
+- `actionDelayMinSec`/`actionDelayMaxSec` apply to every action in both modes:
+  likes, comment likes, story likes, comments/replies, follows, unfollows and
+  the pause after each account's stories. Each action sleeps for a random time
+  in that range.
+- In hashtag mode the run is ordered by value: unfollows (capped to a small
+  slice of the run), target-follower follows, target-commenter follows,
+  target-commenter DMs, follow-backs, story watching, recent-post likes,
+  comment likes, target-user engagement, follow-by-hashtags, direct comments,
+  then hashtags. Each
+  non-hashtag phase receives a share of the per-run like/comment/follow
+  budget, and the hashtag loop uses the remaining time. Group pauses are
+  shortened so they never sleep past the run budget. This keeps a slow
+  unfollow, story feed or comment sweep from starving the later activities.
+  The commenter phase reads public post/reel comments, so it keeps working
+  when Instagram hides an account's followers list.
+- DM commenters: the phase collects public comment authors from the target
+  page, picks a random recent post from that same page, and sends the
+  configured template through `instagram.com/direct/new/`. Every successful
+  recipient is stored in `logs/<account>/dm_history.json`, so the same person
+  is never messaged twice; the daily DM cap is enforced from that history.
+  Messages go to the recipient's request inbox when you do not follow them,
+  and Instagram may block DM sending on new or flagged sessions. Start with
+  the low default (20/day, 4 per run) and raise it only after watching the
+  activity log. Template placeholders are `{account}`, `{post_url}` and
+  `{username}`; if `{post_url}` is missing it is appended automatically. The
+  template and DM limits can be edited in the settings page under
+  **Direct messages to commenters**, with a live preview of the rendered
+  message.
+- New accounts start with growth automation enabled. Built-in hashtags are
+  disabled by default so the Targets page controls which hashtags are used.
+- The default per-run budget is 25 likes, 10 follows and 4 comments (150/60/24
+  per day over six runs), with hourly caps of 30 likes, 12 follows and 8
+  comments. Raise or lower these in the settings page.
 - Keep `WORKER_CONCURRENCY=1`: a single Firefox session per job avoids
   resource contention and account-safety issues.

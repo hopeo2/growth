@@ -137,6 +137,15 @@ function AccountDetailPage() {
 	const activeJob =
 		activeJobs.find((job) => job.status === "running") ?? activeJobs[0];
 	const hasActiveJob = activeJobs.length > 0;
+	// Only a job that is really executing needs a fast poll. A queued job can
+	// sit for a long time while no worker is online; refreshing it every two
+	// seconds forever just loads the server for nothing.
+	const jobIsExecuting = activeJobs.some(
+		(job) =>
+			job.status === "running" ||
+			job.status === "awaiting_code" ||
+			job.status === "security_check",
+	);
 	const waitingForWorker = queuedJobs > 0 && workerPresence.online === 0;
 
 	const goToJobPage = (page: number) => {
@@ -149,15 +158,16 @@ function AccountDetailPage() {
 
 	// Keep the page live while the worker is doing something: the login status,
 	// the verification card, the activity feed and the job table all update on
-	// their own. Poll faster than before (2s) and refresh immediately when the
-	// tab becomes visible again, because browsers throttle timers in background
-	// tabs to about once a minute.
+	// their own. Poll quickly while a job is executing, slowly while it is only
+	// queued, and refresh immediately when the tab becomes visible again,
+	// because browsers throttle timers in background tabs to about once a
+	// minute.
 	useEffect(() => {
 		if (!hasActiveJob) return;
 		const refresh = () => {
 			if (document.visibilityState === "visible") void router.invalidate();
 		};
-		const timer = window.setInterval(refresh, 2000);
+		const timer = window.setInterval(refresh, jobIsExecuting ? 2000 : 10000);
 		window.addEventListener("focus", refresh);
 		document.addEventListener("visibilitychange", refresh);
 		return () => {
@@ -165,7 +175,7 @@ function AccountDetailPage() {
 			window.removeEventListener("focus", refresh);
 			document.removeEventListener("visibilitychange", refresh);
 		};
-	}, [hasActiveJob, router]);
+	}, [hasActiveJob, jobIsExecuting, router]);
 
 	async function handlePassword(event: FormEvent) {
 		event.preventDefault();
@@ -234,8 +244,11 @@ function AccountDetailPage() {
 		) {
 			return;
 		}
-		const ok = await run(() =>
-			deleteAccount({ data: { accountId: account.id } }),
+		const ok = await run(
+			() => deleteAccount({ data: { accountId: account.id } }),
+			// Do not re-run this page's loader after the account is gone: it
+			// would throw notFound before we get a chance to leave the page.
+			{ invalidate: false },
 		);
 		if (ok) await router.navigate({ to: "/accounts" });
 	}

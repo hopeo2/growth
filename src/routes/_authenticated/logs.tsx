@@ -27,6 +27,7 @@ const ACTIONS = [
 	"unfollow",
 	"comment",
 	"story",
+	"dm",
 	"login",
 	"info",
 	"warning",

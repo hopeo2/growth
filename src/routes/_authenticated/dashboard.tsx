@@ -49,6 +49,7 @@ const ACTION_VARIANT: Record<string, string> = {
 	unfollow: "unfollow",
 	comment: "comment",
 	story: "story",
+	dm: "info",
 	login: "login",
 	info: "info",
 	warning: "warning",
@@ -66,6 +67,7 @@ function DashboardPage() {
 		likes: day.likes,
 		follows: day.follows,
 		comments: day.comments,
+		dms: day.dms,
 	}));
 	const growthAccounts = data.accounts.filter(
 		(account) => account.growthEnabled,
@@ -112,6 +114,11 @@ function DashboardPage() {
 			key: "comments",
 			label: t({ fa: "نظرها", en: "Comments" }),
 			color: "#0ea5e9",
+		},
+		{
+			key: "dms",
+			label: t({ fa: "پیام‌های مستقیم", en: "Direct messages" }),
+			color: "#14b8a6",
 		},
 	];
 
@@ -186,13 +193,13 @@ function DashboardPage() {
 							en: "Interactions — last 14 days",
 						})}
 						description={t({
-							fa: "پسندها، دنبال‌کردن‌ها و نظرهایی که ورکرها انجام داده‌اند.",
-							en: "Likes, follows and comments performed by the workers.",
+							fa: "پسندها، دنبال‌کردن‌ها، نظرها و پیام‌های مستقیمی که ورکرها انجام داده‌اند.",
+							en: "Likes, follows, comments and direct messages performed by the workers.",
 						})}
 					/>
 					<CardBody>
 						{data.series.every(
-							(day) => day.likes + day.follows + day.comments === 0,
+							(day) => day.likes + day.follows + day.comments + day.dms === 0,
 						) ? (
 							<EmptyState
 								title={t({ fa: "هنوز فعالیتی نیست", en: "No activity yet" })}

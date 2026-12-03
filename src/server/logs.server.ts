@@ -5,6 +5,7 @@ import {
 	accountStatsDaily,
 	activityLogs,
 	getDb,
+	instagramAccounts,
 	type JsonObject,
 } from "@/db";
 
@@ -14,6 +15,7 @@ export type ActivityAction =
 	| "unfollow"
 	| "comment"
 	| "story"
+	| "dm"
 	| "login"
 	| "info"
 	| "warning"
@@ -66,6 +68,17 @@ export async function ingestActivityBatch(
 		detail: event.detail ?? null,
 	}));
 	await db.insert(activityLogs).values(rows);
+
+	// A successful sign-in is reported as an activity event before the job
+	// finishes. Recording it here keeps "Last login" accurate even when the
+	// run is canceled right after login.
+	if (rows.some((event) => event.action === "login")) {
+		await db
+			.update(instagramAccounts)
+			.set({ lastLoginAt: new Date(), updatedAt: new Date() })
+			.where(eq(instagramAccounts.id, accountId));
+	}
+
 	return rows.length;
 }
 
@@ -122,6 +135,7 @@ export interface DailyStatRow {
 	unfollows: number;
 	comments: number;
 	stories: number;
+	dms: number;
 	errors: number;
 	followers: number | null;
 	following: number | null;
@@ -160,6 +174,7 @@ export async function listDailyStats(
 		unfollows: row.unfollows,
 		comments: row.comments,
 		stories: row.stories,
+		dms: row.dms,
 		errors: row.errors,
 		followers: row.followers,
 		following: row.following,

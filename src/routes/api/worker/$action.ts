@@ -15,6 +15,7 @@ const ACTIONS = new Set([
 	"unfollow",
 	"comment",
 	"story",
+	"dm",
 	"login",
 	"info",
 	"warning",
@@ -64,6 +65,7 @@ function sanitizeStats(raw: unknown) {
 		unfollows: asNumber(source.unfollows),
 		comments: asNumber(source.comments),
 		stories: asNumber(source.stories),
+		dms: asNumber(source.dms),
 		errors: asNumber(source.errors),
 	};
 }

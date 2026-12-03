@@ -19,6 +19,7 @@ export interface DaySeries {
 	unfollows: number;
 	comments: number;
 	stories: number;
+	dms: number;
 	errors: number;
 }
 
@@ -28,6 +29,7 @@ export interface Totals {
 	unfollows: number;
 	comments: number;
 	stories: number;
+	dms: number;
 	errors: number;
 	interactions: number;
 }
@@ -39,6 +41,7 @@ function emptyTotals(): Totals {
 		unfollows: 0,
 		comments: 0,
 		stories: 0,
+		dms: 0,
 		errors: 0,
 		interactions: 0,
 	};
@@ -50,8 +53,10 @@ function accumulate(totals: Totals, row: DailyStatRow): Totals {
 	totals.unfollows += row.unfollows;
 	totals.comments += row.comments;
 	totals.stories += row.stories;
+	totals.dms += row.dms;
 	totals.errors += row.errors;
-	totals.interactions += row.likes + row.follows + row.comments + row.stories;
+	totals.interactions +=
+		row.likes + row.follows + row.comments + row.stories + row.dms;
 	return totals;
 }
 
@@ -69,6 +74,7 @@ export function buildSeries(
 			unfollows: 0,
 			comments: 0,
 			stories: 0,
+			dms: 0,
 			errors: 0,
 		};
 		existing.likes += row.likes;
@@ -76,6 +82,7 @@ export function buildSeries(
 		existing.unfollows += row.unfollows;
 		existing.comments += row.comments;
 		existing.stories += row.stories;
+		existing.dms += row.dms;
 		existing.errors += row.errors;
 		byDay.set(row.day, existing);
 	}
@@ -93,6 +100,7 @@ export function buildSeries(
 				unfollows: 0,
 				comments: 0,
 				stories: 0,
+				dms: 0,
 				errors: 0,
 			},
 		);
@@ -195,6 +203,7 @@ export async function getActionBreakdown(
 			"unfollow",
 			"comment",
 			"story",
+			"dm",
 			"error",
 		]),
 	];

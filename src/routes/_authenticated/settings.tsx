@@ -53,6 +53,27 @@ export const Route = createFileRoute("/_authenticated/settings")({
 	component: SettingsPage,
 });
 
+const DEFAULT_DM_TEMPLATE =
+	"سلام 👋 این پست @{account} رو دیدم، شاید برات جالب باشه:\n{post_url}";
+
+const DM_PREVIEW_SAMPLES = {
+	account: "mahka.history",
+	post_url: "https://www.instagram.com/p/CxYz123/",
+	username: "commenter",
+} as const;
+
+/** Render the DM template with sample values for the settings preview. */
+function renderDmPreview(template: string): string {
+	let message = (template || "").trim();
+	if (!message.includes("{post_url}")) {
+		message = `${message}\n${DM_PREVIEW_SAMPLES.post_url}`.trim();
+	}
+	return message
+		.replaceAll("{account}", DM_PREVIEW_SAMPLES.account)
+		.replaceAll("{post_url}", DM_PREVIEW_SAMPLES.post_url)
+		.replaceAll("{username}", DM_PREVIEW_SAMPLES.username);
+}
+
 type FormState = {
 	enabled: boolean;
 	mode: "hashtag_engagement" | "classic";
@@ -65,7 +86,34 @@ type FormState = {
 	hashtagUnfollowTaskEnabled: boolean;
 	hashtagCommentsTaskEnabled: boolean;
 	hashtagStoriesTaskEnabled: boolean;
+	likeStories: boolean;
+	hashtagRecentPostsTaskEnabled: boolean;
 	useBuiltInHashtags: boolean;
+	hashtagFollowFollowersTaskEnabled: boolean;
+	followFollowersAccounts: number;
+	followFollowersPerAccount: number;
+	hashtagFollowCommentersTaskEnabled: boolean;
+	followCommentersAccounts: number;
+	followCommentersPerAccount: number;
+	followCommentersPosts: number;
+	followCommentersDays: number;
+	hashtagDmCommentersTaskEnabled: boolean;
+	dmCommentersAccounts: number;
+	dmCommentersPerRun: number;
+	dmCommentersPosts: number;
+	dmCommentersDays: number;
+	dmMessageTemplate: string;
+	dmsPerDay: number;
+	hashtagFollowBackTaskEnabled: boolean;
+	followBackAmount: number;
+	hashtagEngageUsersTaskEnabled: boolean;
+	engageUsersAccounts: number;
+	engageUsersPosts: number;
+	hashtagFollowByTagsTaskEnabled: boolean;
+	followByTagsCandidates: number;
+	hashtagDirectCommentsTaskEnabled: boolean;
+	directCommentAccounts: number;
+	directCommentPostsPerRun: number;
 	postsPerHashtag: number;
 	candidatesPerHashtag: number;
 	includeTopPosts: boolean;
@@ -75,6 +123,8 @@ type FormState = {
 	likeCommentsPosts: number;
 	likeCommentsPerPost: number;
 	storyAccounts: number;
+	recentPostAccounts: number;
+	recentPostsPerAccount: number;
 	maxLikesHourly: number;
 	maxCommentsHourly: number;
 	maxFollowsHourly: number;
@@ -145,13 +195,13 @@ const ACTIVITY_PRESETS: Record<ActivityLevel, ActivityPreset> = {
 		unfollowsPerDay: 25,
 	},
 	balanced: {
-		maxLikesHourly: 25,
-		maxCommentsHourly: 5,
-		maxFollowsHourly: 10,
-		maxUnfollowsHourly: 10,
-		likesPerDay: 100,
-		commentsPerDay: 15,
-		followsPerDay: 40,
+		maxLikesHourly: 30,
+		maxCommentsHourly: 8,
+		maxFollowsHourly: 12,
+		maxUnfollowsHourly: 12,
+		likesPerDay: 150,
+		commentsPerDay: 24,
+		followsPerDay: 60,
 		unfollowsPerDay: 40,
 	},
 	high: {
@@ -207,7 +257,36 @@ function buildForm(settings: GrowthSettings): FormState {
 		hashtagUnfollowTaskEnabled: settings.hashtagUnfollowTaskEnabled,
 		hashtagCommentsTaskEnabled: settings.hashtagCommentsTaskEnabled,
 		hashtagStoriesTaskEnabled: settings.hashtagStoriesTaskEnabled,
+		likeStories: settings.likeStories,
+		hashtagRecentPostsTaskEnabled: settings.hashtagRecentPostsTaskEnabled,
 		useBuiltInHashtags: settings.useBuiltInHashtags,
+		hashtagFollowFollowersTaskEnabled:
+			settings.hashtagFollowFollowersTaskEnabled,
+		followFollowersAccounts: settings.followFollowersAccounts,
+		followFollowersPerAccount: settings.followFollowersPerAccount,
+		hashtagFollowCommentersTaskEnabled:
+			settings.hashtagFollowCommentersTaskEnabled,
+		followCommentersAccounts: settings.followCommentersAccounts,
+		followCommentersPerAccount: settings.followCommentersPerAccount,
+		followCommentersPosts: settings.followCommentersPosts,
+		followCommentersDays: settings.followCommentersDays,
+		hashtagDmCommentersTaskEnabled: settings.hashtagDmCommentersTaskEnabled,
+		dmCommentersAccounts: settings.dmCommentersAccounts,
+		dmCommentersPerRun: settings.dmCommentersPerRun,
+		dmCommentersPosts: settings.dmCommentersPosts,
+		dmCommentersDays: settings.dmCommentersDays,
+		dmMessageTemplate: settings.dmMessageTemplate,
+		dmsPerDay: settings.dmsPerDay,
+		hashtagFollowBackTaskEnabled: settings.hashtagFollowBackTaskEnabled,
+		followBackAmount: settings.followBackAmount,
+		hashtagEngageUsersTaskEnabled: settings.hashtagEngageUsersTaskEnabled,
+		engageUsersAccounts: settings.engageUsersAccounts,
+		engageUsersPosts: settings.engageUsersPosts,
+		hashtagFollowByTagsTaskEnabled: settings.hashtagFollowByTagsTaskEnabled,
+		followByTagsCandidates: settings.followByTagsCandidates,
+		hashtagDirectCommentsTaskEnabled: settings.hashtagDirectCommentsTaskEnabled,
+		directCommentAccounts: settings.directCommentAccounts,
+		directCommentPostsPerRun: settings.directCommentPostsPerRun,
 		postsPerHashtag: settings.postsPerHashtag,
 		candidatesPerHashtag: settings.candidatesPerHashtag,
 		includeTopPosts: settings.includeTopPosts,
@@ -217,6 +296,8 @@ function buildForm(settings: GrowthSettings): FormState {
 		likeCommentsPosts: settings.likeCommentsPosts,
 		likeCommentsPerPost: settings.likeCommentsPerPost,
 		storyAccounts: settings.storyAccounts,
+		recentPostAccounts: settings.recentPostAccounts,
+		recentPostsPerAccount: settings.recentPostsPerAccount,
 		maxLikesHourly: settings.maxLikesHourly,
 		maxCommentsHourly: settings.maxCommentsHourly,
 		maxFollowsHourly: settings.maxFollowsHourly,
@@ -361,6 +442,14 @@ function SettingsForm({
 	const patch = (values: Partial<FormState>) =>
 		setForm((current) => ({ ...current, ...values }));
 
+	const appendDmToken = (token: string) => {
+		const current = form.dmMessageTemplate ?? "";
+		const separator = current && !/\s$/.test(current) ? " " : "";
+		patch({ dmMessageTemplate: `${current}${separator}${token}` });
+	};
+
+	const dmPreview = renderDmPreview(form.dmMessageTemplate);
+
 	const activityLevel = detectActivityLevel(form);
 	const activityLabel = (level: ActivityLevel) => {
 		const preset = ACTIVITY_PRESETS[level];
@@ -424,7 +513,37 @@ function SettingsForm({
 					hashtagUnfollowTaskEnabled: form.hashtagUnfollowTaskEnabled,
 					hashtagCommentsTaskEnabled: form.hashtagCommentsTaskEnabled,
 					hashtagStoriesTaskEnabled: form.hashtagStoriesTaskEnabled,
+					likeStories: form.likeStories,
+					hashtagRecentPostsTaskEnabled: form.hashtagRecentPostsTaskEnabled,
 					useBuiltInHashtags: form.useBuiltInHashtags,
+					hashtagFollowFollowersTaskEnabled:
+						form.hashtagFollowFollowersTaskEnabled,
+					followFollowersAccounts: form.followFollowersAccounts,
+					followFollowersPerAccount: form.followFollowersPerAccount,
+					hashtagFollowCommentersTaskEnabled:
+						form.hashtagFollowCommentersTaskEnabled,
+					followCommentersAccounts: form.followCommentersAccounts,
+					followCommentersPerAccount: form.followCommentersPerAccount,
+					followCommentersPosts: form.followCommentersPosts,
+					followCommentersDays: form.followCommentersDays,
+					hashtagDmCommentersTaskEnabled: form.hashtagDmCommentersTaskEnabled,
+					dmCommentersAccounts: form.dmCommentersAccounts,
+					dmCommentersPerRun: form.dmCommentersPerRun,
+					dmCommentersPosts: form.dmCommentersPosts,
+					dmCommentersDays: form.dmCommentersDays,
+					dmMessageTemplate: form.dmMessageTemplate,
+					dmsPerDay: form.dmsPerDay,
+					hashtagFollowBackTaskEnabled: form.hashtagFollowBackTaskEnabled,
+					followBackAmount: form.followBackAmount,
+					hashtagEngageUsersTaskEnabled: form.hashtagEngageUsersTaskEnabled,
+					engageUsersAccounts: form.engageUsersAccounts,
+					engageUsersPosts: form.engageUsersPosts,
+					hashtagFollowByTagsTaskEnabled: form.hashtagFollowByTagsTaskEnabled,
+					followByTagsCandidates: form.followByTagsCandidates,
+					hashtagDirectCommentsTaskEnabled:
+						form.hashtagDirectCommentsTaskEnabled,
+					directCommentAccounts: form.directCommentAccounts,
+					directCommentPostsPerRun: form.directCommentPostsPerRun,
 					postsPerHashtag: form.postsPerHashtag,
 					candidatesPerHashtag: form.candidatesPerHashtag,
 					includeTopPosts: form.includeTopPosts,
@@ -434,6 +553,8 @@ function SettingsForm({
 					likeCommentsPosts: form.likeCommentsPosts,
 					likeCommentsPerPost: form.likeCommentsPerPost,
 					storyAccounts: form.storyAccounts,
+					recentPostAccounts: form.recentPostAccounts,
+					recentPostsPerAccount: form.recentPostsPerAccount,
 					maxLikesHourly: form.maxLikesHourly,
 					maxCommentsHourly: form.maxCommentsHourly,
 					maxFollowsHourly: form.maxFollowsHourly,
@@ -641,12 +762,107 @@ function SettingsForm({
 									/>
 									<Checkbox
 										label={t({
+											fa: "لایک کردن استوری‌های دیده‌شده",
+											en: "Like watched stories",
+										})}
+										checked={form.likeStories}
+										onChange={(event) =>
+											patch({ likeStories: event.target.checked })
+										}
+									/>
+									<Checkbox
+										label={t({
+											fa: "کار لایک پست‌های اخیر (یک‌درمیان)",
+											en: "Recent post likes (every other post)",
+										})}
+										checked={form.hashtagRecentPostsTaskEnabled}
+										onChange={(event) =>
+											patch({
+												hashtagRecentPostsTaskEnabled: event.target.checked,
+											})
+										}
+									/>
+									<Checkbox
+										label={t({
 											fa: "افزودن فهرست هشتگ‌های داخلی اسکریپت",
 											en: "Include the script's built-in hashtag list",
 										})}
 										checked={form.useBuiltInHashtags}
 										onChange={(event) =>
 											patch({ useBuiltInHashtags: event.target.checked })
+										}
+									/>
+									<Checkbox
+										label={t({
+											fa: "کار دنبال کردن دنبال‌کنندگان اهداف",
+											en: "Follow target followers task",
+										})}
+										checked={form.hashtagFollowFollowersTaskEnabled}
+										onChange={(event) =>
+											patch({
+												hashtagFollowFollowersTaskEnabled: event.target.checked,
+											})
+										}
+									/>
+									<Checkbox
+										label={t({
+											fa: "کار دنبال کردن کامنت‌گذاران اهداف",
+											en: "Follow target commenters task",
+										})}
+										checked={form.hashtagFollowCommentersTaskEnabled}
+										onChange={(event) =>
+											patch({
+												hashtagFollowCommentersTaskEnabled:
+													event.target.checked,
+											})
+										}
+									/>
+									<Checkbox
+										label={t({
+											fa: "کار فالو بک دنبال‌کنندگان جدید",
+											en: "Follow back new followers task",
+										})}
+										checked={form.hashtagFollowBackTaskEnabled}
+										onChange={(event) =>
+											patch({
+												hashtagFollowBackTaskEnabled: event.target.checked,
+											})
+										}
+									/>
+									<Checkbox
+										label={t({
+											fa: "کار تعامل با کاربران هدف",
+											en: "Engage target users task",
+										})}
+										checked={form.hashtagEngageUsersTaskEnabled}
+										onChange={(event) =>
+											patch({
+												hashtagEngageUsersTaskEnabled: event.target.checked,
+											})
+										}
+									/>
+									<Checkbox
+										label={t({
+											fa: "کار دنبال کردن از هشتگ‌ها",
+											en: "Follow from hashtags task",
+										})}
+										checked={form.hashtagFollowByTagsTaskEnabled}
+										onChange={(event) =>
+											patch({
+												hashtagFollowByTagsTaskEnabled: event.target.checked,
+											})
+										}
+									/>
+									<Checkbox
+										label={t({
+											fa: "کار کامنت مستقیم روی پست‌ها",
+											en: "Direct comment task",
+										})}
+										checked={form.hashtagDirectCommentsTaskEnabled}
+										onChange={(event) =>
+											patch({
+												hashtagDirectCommentsTaskEnabled: event.target.checked,
+											})
 										}
 									/>
 								</Box>
@@ -823,6 +1039,154 @@ function SettingsForm({
 										max={20}
 										onChange={(value) => patch({ storyAccounts: value })}
 									/>
+									<NumberField
+										label={t({
+											fa: "حساب‌های پست اخیر",
+											en: "Recent-post accounts",
+										})}
+										value={form.recentPostAccounts}
+										max={20}
+										onChange={(value) => patch({ recentPostAccounts: value })}
+									/>
+									<NumberField
+										label={t({
+											fa: "لایک یک‌درمیان در هر حساب",
+											en: "Alternating likes per account",
+										})}
+										value={form.recentPostsPerAccount}
+										max={10}
+										onChange={(value) =>
+											patch({ recentPostsPerAccount: value })
+										}
+									/>
+									<NumberField
+										label={t({
+											fa: "حساب‌های هدف برای دنبال‌کردن دنبال‌کنندگان",
+											en: "Follow-followers target accounts",
+										})}
+										value={form.followFollowersAccounts}
+										max={10}
+										onChange={(value) =>
+											patch({ followFollowersAccounts: value })
+										}
+									/>
+									<NumberField
+										label={t({
+											fa: "دنبال‌کردن از هر حساب هدف",
+											en: "Follows per target account",
+										})}
+										value={form.followFollowersPerAccount}
+										max={50}
+										onChange={(value) =>
+											patch({ followFollowersPerAccount: value })
+										}
+									/>
+									<NumberField
+										label={t({
+											fa: "حساب‌های هدف برای کامنت‌گذاران",
+											en: "Follow-commenters target accounts",
+										})}
+										value={form.followCommentersAccounts}
+										max={10}
+										onChange={(value) =>
+											patch({ followCommentersAccounts: value })
+										}
+									/>
+									<NumberField
+										label={t({
+											fa: "دنبال‌کردن کامنت‌گذار از هر حساب",
+											en: "Follows per commenter account",
+										})}
+										value={form.followCommentersPerAccount}
+										max={50}
+										onChange={(value) =>
+											patch({ followCommentersPerAccount: value })
+										}
+									/>
+									<NumberField
+										label={t({
+											fa: "پست‌های بررسی‌شده در هر حساب",
+											en: "Posts scanned per account",
+										})}
+										value={form.followCommentersPosts}
+										min={1}
+										max={10}
+										onChange={(value) =>
+											patch({ followCommentersPosts: value })
+										}
+									/>
+									<NumberField
+										label={t({
+											fa: "بازه زمانی بررسی کامنت‌ها (روز)",
+											en: "Comment look-back (days)",
+										})}
+										value={form.followCommentersDays}
+										min={1}
+										max={3650}
+										onChange={(value) => patch({ followCommentersDays: value })}
+									/>
+									<NumberField
+										label={t({
+											fa: "حداکثر فالو بک در هر اجرا",
+											en: "Follow-backs per run",
+										})}
+										value={form.followBackAmount}
+										max={50}
+										onChange={(value) => patch({ followBackAmount: value })}
+									/>
+									<NumberField
+										label={t({
+											fa: "حساب‌های هدف برای تعامل",
+											en: "Engage target accounts",
+										})}
+										value={form.engageUsersAccounts}
+										max={20}
+										onChange={(value) => patch({ engageUsersAccounts: value })}
+									/>
+									<NumberField
+										label={t({
+											fa: "پست‌های هر حساب هدف",
+											en: "Posts per target account",
+										})}
+										value={form.engageUsersPosts}
+										min={1}
+										max={10}
+										onChange={(value) => patch({ engageUsersPosts: value })}
+									/>
+									<NumberField
+										label={t({
+											fa: "کاندید فالو از هر هشتگ",
+											en: "Follow-by-tag candidates",
+										})}
+										value={form.followByTagsCandidates}
+										min={1}
+										max={50}
+										onChange={(value) =>
+											patch({ followByTagsCandidates: value })
+										}
+									/>
+									<NumberField
+										label={t({
+											fa: "حساب‌های هدف برای کامنت",
+											en: "Direct comment accounts",
+										})}
+										value={form.directCommentAccounts}
+										max={20}
+										onChange={(value) =>
+											patch({ directCommentAccounts: value })
+										}
+									/>
+									<NumberField
+										label={t({
+											fa: "کامنت مستقیم در هر اجرا",
+											en: "Direct comments per run",
+										})}
+										value={form.directCommentPostsPerRun}
+										max={50}
+										onChange={(value) =>
+											patch({ directCommentPostsPerRun: value })
+										}
+									/>
 									<Box sx={{ gridColumn: { sm: "span 2", lg: "span 3" } }}>
 										<Field
 											label={t({
@@ -968,6 +1332,170 @@ function SettingsForm({
 										onChange={(event) => patch({ replies: event.target.value })}
 									/>
 								</Field>
+							</Stack>
+						</CardBody>
+					</Card>
+				) : null}
+
+				{form.mode === "hashtag_engagement" ? (
+					<Card>
+						<CardHeader
+							title={t({
+								fa: "پیام مستقیم به کامنت‌گذاران",
+								en: "Direct messages to commenters",
+							})}
+							description={t({
+								fa: "متنی را که برای کامنت‌گذاران پست‌های هدف ارسال می‌شود ویرایش کنید. هر پیام به یک پست تصادفی از همان صفحه اشاره می‌کند.",
+								en: "Edit the message sent to people who comment on target posts. Each message references a random post from the same page.",
+							})}
+							action={
+								<Button
+									type="button"
+									variant="outline"
+									size="sm"
+									onClick={() =>
+										patch({ dmMessageTemplate: DEFAULT_DM_TEMPLATE })
+									}
+								>
+									{t({ fa: "بازگردانی پیش‌فرض", en: "Reset to default" })}
+								</Button>
+							}
+						/>
+						<CardBody>
+							<Stack spacing={3}>
+								<Checkbox
+									label={t({
+										fa: "ارسال پیام مستقیم به کامنت‌گذاران فعال باشد",
+										en: "Send direct messages to commenters",
+									})}
+									checked={form.hashtagDmCommentersTaskEnabled}
+									onChange={(event) =>
+										patch({
+											hashtagDmCommentersTaskEnabled: event.target.checked,
+										})
+									}
+								/>
+								<Field
+									label={t({
+										fa: "متن پیام مستقیم",
+										en: "Direct message template",
+									})}
+									hint={t({
+										fa: "از {account} برای نام صفحه هدف، {post_url} برای لینک پست تصادفی و {username} برای نام گیرنده استفاده کنید.",
+										en: "Use {account} for the target page, {post_url} for the random post link and {username} for the recipient.",
+									})}
+								>
+									<Textarea
+										value={form.dmMessageTemplate}
+										onChange={(event) =>
+											patch({ dmMessageTemplate: event.target.value })
+										}
+										dir="auto"
+									/>
+								</Field>
+								<Box
+									sx={{
+										display: "flex",
+										flexWrap: "wrap",
+										gap: 1,
+										alignItems: "center",
+									}}
+								>
+									<Typography variant="caption" color="text.secondary">
+										{t({ fa: "درج متغیر:", en: "Insert variable:" })}
+									</Typography>
+									{(
+										[
+											{ token: "{account}", fa: "صفحه هدف", en: "Target page" },
+											{ token: "{post_url}", fa: "لینک پست", en: "Post link" },
+											{ token: "{username}", fa: "گیرنده", en: "Recipient" },
+										] as const
+									).map((item) => (
+										<Button
+											key={item.token}
+											type="button"
+											variant="ghost"
+											size="sm"
+											onClick={() => appendDmToken(item.token)}
+										>
+											{`${item.token} — ${t({ fa: item.fa, en: item.en })}`}
+										</Button>
+									))}
+								</Box>
+								<Box>
+									<Typography
+										variant="caption"
+										color="text.secondary"
+										sx={{ display: "block", mb: 0.75 }}
+									>
+										{t({ fa: "پیش‌نمایش پیام", en: "Message preview" })}
+									</Typography>
+									<Box
+										sx={{
+											whiteSpace: "pre-wrap",
+											wordBreak: "break-word",
+											border: 1,
+											borderColor: "divider",
+											borderRadius: 1,
+											bgcolor: "action.hover",
+											p: 1.5,
+											fontSize: 13,
+											lineHeight: 1.7,
+										}}
+										dir="auto"
+									>
+										{dmPreview}
+									</Box>
+								</Box>
+								<Grid columns={3}>
+									<NumberField
+										label={t({
+											fa: "حساب‌های هدف برای پیام مستقیم",
+											en: "DM target accounts",
+										})}
+										value={form.dmCommentersAccounts}
+										max={10}
+										onChange={(value) => patch({ dmCommentersAccounts: value })}
+									/>
+									<NumberField
+										label={t({
+											fa: "پیام مستقیم در هر اجرا",
+											en: "DMs per run",
+										})}
+										value={form.dmCommentersPerRun}
+										max={20}
+										onChange={(value) => patch({ dmCommentersPerRun: value })}
+									/>
+									<NumberField
+										label={t({
+											fa: "پست‌های بررسی‌شده برای پیام مستقیم",
+											en: "Posts scanned for DMs",
+										})}
+										value={form.dmCommentersPosts}
+										min={1}
+										max={10}
+										onChange={(value) => patch({ dmCommentersPosts: value })}
+									/>
+									<NumberField
+										label={t({
+											fa: "بازه زمانی کامنت‌های پیام مستقیم (روز)",
+											en: "DM comment look-back (days)",
+										})}
+										value={form.dmCommentersDays}
+										min={1}
+										max={3650}
+										onChange={(value) => patch({ dmCommentersDays: value })}
+									/>
+									<NumberField
+										label={t({
+											fa: "حداکثر پیام مستقیم در روز",
+											en: "Maximum DMs per day",
+										})}
+										value={form.dmsPerDay}
+										max={200}
+										onChange={(value) => patch({ dmsPerDay: value })}
+									/>
+								</Grid>
 							</Stack>
 						</CardBody>
 					</Card>
@@ -1170,6 +1698,10 @@ function SettingsForm({
 									fa: "حداکثر عمر پست (روز)",
 									en: "Max post age (days)",
 								})}
+								hint={t({
+									fa: "پست‌های قدیمی‌تر نادیده گرفته می‌شوند؛ خالی یعنی ۱۴ روز.",
+									en: "Older posts are skipped; empty uses 14 days.",
+								})}
 							>
 								<Input
 									type="number"
@@ -1177,6 +1709,7 @@ function SettingsForm({
 									onChange={(event) =>
 										patch({ maxPostAgeDays: event.target.value })
 									}
+									placeholder="7"
 								/>
 							</Field>
 							<Field
@@ -1274,6 +1807,10 @@ function SettingsForm({
 										fa: "حداقل تأخیر (ثانیه)",
 										en: "Min delay (sec)",
 									})}
+									hint={t({
+										fa: "شامل لایک، لایک کامنت، لایک استوری، کامنت، فالو و آنفالو",
+										en: "Applies to likes, comment likes, story likes, comments, follows and unfollows",
+									})}
 									value={form.actionDelayMinSec}
 									min={1}
 									max={600}
@@ -1283,6 +1820,10 @@ function SettingsForm({
 									label={t({
 										fa: "حداکثر تأخیر (ثانیه)",
 										en: "Max delay (sec)",
+									})}
+									hint={t({
+										fa: "مکث هر عملیات به‌صورت تصادفی بین حداقل و حداکثر انتخاب می‌شود.",
+										en: "Each action pauses for a random time between min and max.",
 									})}
 									value={form.actionDelayMaxSec}
 									min={1}
