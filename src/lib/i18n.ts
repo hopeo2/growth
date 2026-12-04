@@ -74,7 +74,7 @@ const DICTIONARY: Record<string, Translation> = {
 	/* Account + job statuses */
 	"status.pending": { fa: "در انتظار", en: "Pending" },
 	"status.active": { fa: "فعال", en: "Active" },
-	"status.paused": { fa: "متوقف", en: "Paused" },
+	"status.paused": { fa: "رشد متوقف", en: "Growth paused" },
 	"status.error": { fa: "خطا", en: "Error" },
 	"status.verification_required": {
 		fa: "نیاز به تأیید",

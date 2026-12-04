@@ -72,6 +72,21 @@ function DashboardPage() {
 	const growthAccounts = data.accounts.filter(
 		(account) => account.growthEnabled,
 	).length;
+	// `growthEnabled` is the master switch; a paused account never runs even if
+	// that switch is still on. Show the effective state so "Growth on" cannot
+	// appear next to a paused account.
+	const growthBadge = (account: (typeof data.accounts)[number]) => {
+		const paused = account.status === "paused";
+		const on = account.growthEnabled && !paused;
+		return {
+			variant: on ? "active" : "paused",
+			label: paused
+				? t({ fa: "رشد متوقف", en: "Growth paused" })
+				: on
+					? t({ fa: "رشد فعال", en: "Growth on" })
+					: t({ fa: "رشد غیرفعال", en: "Growth off" }),
+		};
+	};
 	const hasActiveJobs = data.activeJobs.length > 0;
 	const totalLogPages = Math.max(
 		1,
@@ -347,12 +362,8 @@ function DashboardPage() {
 																})}
 													</Typography>
 												</Box>
-												<Badge
-													variant={account.growthEnabled ? "active" : "paused"}
-												>
-													{account.growthEnabled
-														? t({ fa: "رشد فعال", en: "Growth on" })
-														: t({ fa: "رشد غیرفعال", en: "Growth off" })}
+												<Badge variant={growthBadge(account).variant}>
+													{growthBadge(account).label}
 												</Badge>
 											</Stack>
 										</Link>
@@ -441,12 +452,8 @@ function DashboardPage() {
 													@{account.username}
 												</Typography>
 											</Box>
-											<Badge
-												variant={account.growthEnabled ? "active" : "paused"}
-											>
-												{account.growthEnabled
-													? t({ fa: "رشد فعال", en: "Growth on" })
-													: t({ fa: "رشد غیرفعال", en: "Growth off" })}
+											<Badge variant={growthBadge(account).variant}>
+												{growthBadge(account).label}
 											</Badge>
 										</Stack>
 										{account.bio ? (

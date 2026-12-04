@@ -116,10 +116,20 @@ export async function applyJobSuccess(
 		if (updated.length === 0) return;
 		applied = true;
 
+		// A successful job proves the session is healthy, but it must not
+		// silently undo a user pause. Only pending/verification/error states
+		// become active; paused stays paused.
+		const [current] = await tx
+			.select({ status: instagramAccounts.status })
+			.from(instagramAccounts)
+			.where(eq(instagramAccounts.id, job.accountId))
+			.limit(1);
+		const nextStatus = current?.status === "paused" ? "paused" : "active";
+
 		await tx
 			.update(instagramAccounts)
 			.set({
-				status: "active",
+				status: nextStatus,
 				lastRunAt: new Date(),
 				// Every successful job type signs in first, so a completed run
 				// also proves the session is valid. Previously only explicit
@@ -254,10 +264,15 @@ export async function markAccountVerified(
 	profile: { followers?: number; following?: number; posts?: number } = {},
 ): Promise<void> {
 	const db = getDb();
+	const [current] = await db
+		.select({ status: instagramAccounts.status })
+		.from(instagramAccounts)
+		.where(eq(instagramAccounts.id, accountId))
+		.limit(1);
 	await db
 		.update(instagramAccounts)
 		.set({
-			status: "active",
+			status: current?.status === "paused" ? "paused" : "active",
 			lastLoginAt: new Date(),
 			lastError: null,
 			...(typeof profile.followers === "number"

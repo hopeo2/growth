@@ -288,18 +288,33 @@ function AccountDetailPage() {
 									accountId={account.id}
 									label={t({ fa: "اجرای رشد", en: "Run growth" })}
 								/>
-								{/* Pausing an account hides it from the scheduler. It is
-								    only offered while no run is in flight; "Stop run"
-								    covers that case. */}
-								<Button
-									variant="outline"
-									onClick={handleToggleStatus}
-									loading={pending}
-								>
-									{account.status === "paused"
-										? t({ fa: "ادامه", en: "Resume" })
-										: t({ fa: "توقف", en: "Pause" })}
-								</Button>
+								{/* This is the growth master switch, not a run control.
+								    It is only offered while no run is in flight; the
+								    "Stop run" button above covers that case. The label
+								    names growth explicitly so it is not mistaken for
+								    stopping the current run. */}
+								{account.growthEnabled || account.status === "paused" ? (
+									<Button
+										variant="outline"
+										onClick={handleToggleStatus}
+										loading={pending}
+										title={
+											account.status === "paused"
+												? t({
+														fa: "رشد زمان‌بندی‌شده این حساب را از سر می‌گیرد.",
+														en: "Resumes scheduled growth for this account.",
+													})
+												: t({
+														fa: "رشد زمان‌بندی‌شده این حساب را متوقف می‌کند. برای پایان دادن به یک اجرای در حال انجام از «توقف اجرا» استفاده کنید.",
+														en: "Pauses scheduled growth for this account. To end a run that is already executing, use Stop run.",
+													})
+										}
+									>
+										{account.status === "paused"
+											? t({ fa: "ادامه رشد", en: "Resume growth" })
+											: t({ fa: "توقف رشد", en: "Pause growth" })}
+									</Button>
+								) : null}
 							</>
 						)}
 					</Stack>

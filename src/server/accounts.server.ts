@@ -136,7 +136,12 @@ async function loadAccountSummaries(
 			account.lastRunAt,
 			lastRunMap.get(account.id) ?? null,
 		),
-		growthEnabled: enabledMap.get(account.id) ?? false,
+		// A paused account never runs, even if its master switch is still on
+		// (rows paused before the two switches were kept in sync). Report the
+		// effective state so the dashboard and accounts table agree.
+		growthEnabled:
+			(account.status === "paused" ? false : enabledMap.get(account.id)) ??
+			false,
 	}));
 }
 
@@ -219,19 +224,39 @@ export async function updateAccount(
 	},
 ): Promise<void> {
 	const db = getDb();
-	await db
-		.update(instagramAccounts)
-		.set({
-			proxyUrl: input.proxyUrl,
-			...(input.status ? { status: input.status } : {}),
-			updatedAt: new Date(),
-		})
-		.where(
-			and(
-				eq(instagramAccounts.id, input.accountId),
-				eq(instagramAccounts.userId, userId),
-			),
-		);
+	await db.transaction(async (tx) => {
+		const updated = await tx
+			.update(instagramAccounts)
+			.set({
+				proxyUrl: input.proxyUrl,
+				...(input.status ? { status: input.status } : {}),
+				updatedAt: new Date(),
+			})
+			.where(
+				and(
+					eq(instagramAccounts.id, input.accountId),
+					eq(instagramAccounts.userId, userId),
+				),
+			)
+			.returning({ id: instagramAccounts.id });
+		if (updated.length === 0 || !input.status) return;
+
+		// Account pause and the growth master switch are two views of the same
+		// decision. Keeping them in sync stops the UI from showing "Growth
+		// paused" next to "Growth on" for the same account.
+		const enabled = input.status === "active";
+		const settingsUpdated = await tx
+			.update(growthSettings)
+			.set({ enabled, updatedAt: new Date() })
+			.where(eq(growthSettings.accountId, input.accountId))
+			.returning({ id: growthSettings.id });
+		if (settingsUpdated.length === 0) {
+			await tx
+				.insert(growthSettings)
+				.values({ accountId: input.accountId, enabled })
+				.onConflictDoNothing();
+		}
+	});
 }
 
 export async function updateAccountPassword(

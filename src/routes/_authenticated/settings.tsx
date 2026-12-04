@@ -694,6 +694,15 @@ function SettingsForm({
 					/>
 					<CardBody>
 						<Stack spacing={2}>
+							{accounts.find((account) => account.id === accountId)?.status ===
+							"paused" ? (
+								<Alert tone="info">
+									{t({
+										fa: "این حساب متوقف است. با فعال کردن کلید زیر یا زدن «ادامه رشد» در صفحه حساب، رشد زمان‌بندی‌شده از سر گرفته می‌شود.",
+										en: "This account is paused. Turning on the switch below, or pressing “Resume growth” on the account page, resumes scheduled growth.",
+									})}
+								</Alert>
+							) : null}
 							<Checkbox
 								label={t({
 									fa: "فعال کردن خودکارسازی رشد برای این حساب",

@@ -94,6 +94,12 @@ export function LoginStatusCard({
 			});
 		}
 		if (loggedIn) {
+			if (status === "paused") {
+				return t({
+					fa: "ورود تأیید شده است، اما رشد این حساب متوقف است. برای ادامه، «ادامه رشد» را بزنید.",
+					en: "Login is verified, but growth is paused for this account. Press “Resume growth” to continue.",
+				});
+			}
 			return lastLoginAt
 				? t(
 						{

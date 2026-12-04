@@ -1,7 +1,12 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { z } from "zod";
 
-import { type GrowthSettings, getDb, growthSettings } from "@/db";
+import {
+	type GrowthSettings,
+	getDb,
+	growthSettings,
+	instagramAccounts,
+} from "@/db";
 import type { growthSettingsSchema } from "@/lib/schemas";
 import { requireOwnedAccount } from "./access.server";
 
@@ -78,8 +83,13 @@ export async function getGrowthSettings(
 	userId: string,
 	accountId: string,
 ): Promise<GrowthSettings> {
-	await requireOwnedAccount(userId, accountId);
-	return ensureGrowthSettings(accountId);
+	const account = await requireOwnedAccount(userId, accountId);
+	const settings = await ensureGrowthSettings(accountId);
+	// Mirror the effective state shown elsewhere: a paused account is not
+	// running growth even if the stored switch is still on from before the two
+	// controls were kept in sync.
+	if (account.status === "paused") return { ...settings, enabled: false };
+	return settings;
 }
 
 export async function saveGrowthSettings(
@@ -96,5 +106,20 @@ export async function saveGrowthSettings(
 		.set({ ...values, updatedAt: new Date() })
 		.where(eq(growthSettings.accountId, accountId))
 		.returning();
+
+	// Turning the master switch back on is also a resume: otherwise the
+	// account would stay hidden from the scheduler while the settings page
+	// says growth is enabled.
+	if (values.enabled) {
+		await db
+			.update(instagramAccounts)
+			.set({ status: "active", updatedAt: new Date() })
+			.where(
+				and(
+					eq(instagramAccounts.id, accountId),
+					eq(instagramAccounts.status, "paused"),
+				),
+			);
+	}
 	return rows[0];
 }
