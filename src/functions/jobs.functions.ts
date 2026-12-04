@@ -30,6 +30,14 @@ export const listJobsFn = createServerFn({ method: "GET" })
 		jobService.listJobsForUser(context.profile.id),
 	);
 
+/** Screenshot and instructions for a parked security check. */
+export const getJobChallengeFn = createServerFn({ method: "GET" })
+	.middleware([authMiddleware])
+	.validator(jobIdSchema)
+	.handler(async ({ data, context }) =>
+		jobService.getJobChallenge(context.profile.id, data.jobId),
+	);
+
 const accountJobsQuerySchema = accountIdSchema.extend({
 	jobPage: z.number().int().min(1).default(1),
 	jobPageSize: z.number().int().min(1).max(50).default(4),

@@ -57,6 +57,18 @@ function asText(value: unknown, limit: number): string | null {
 	return cleaned.slice(0, limit);
 }
 
+/** Accept only a reasonably sized image data URL from the worker. */
+function asScreenshot(value: unknown): string | null {
+	if (typeof value !== "string") return null;
+	const trimmed = value.trim();
+	if (!/^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(trimmed)) {
+		return null;
+	}
+	// Keep the API response and the database row bounded. The worker already
+	// downscales screenshots before sending them.
+	return trimmed.length <= 2_000_000 ? trimmed : null;
+}
+
 function sanitizeStats(raw: unknown) {
 	const source = (raw ?? {}) as Record<string, unknown>;
 	return {
@@ -181,9 +193,17 @@ export const Route = createFileRoute("/api/worker/$action")({
 							typeof body.message === "string" && body.message
 								? body.message
 								: "Instagram is showing a security check that the worker cannot solve.";
+						const reason = asText(body.reason, 40) ?? "challenge";
+						const pageUrl = asText(body.pageUrl, 1000);
+						const screenshot = asScreenshot(body.screenshot);
 						const job = await jobsService.getJobById(jobId);
 						if (!job) return badRequest("Unknown job");
-						await jobsService.markJobSecurityCheck(jobId, message);
+						await jobsService.markJobSecurityCheck(jobId, {
+							message,
+							reason,
+							pageUrl,
+							screenshot,
+						});
 						return Response.json({ ok: true });
 					}
 

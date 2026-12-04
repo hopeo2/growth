@@ -17,3 +17,6 @@ cryptography>=42.0
 
 # Convenience: read the repo-root .env automatically
 python-dotenv>=1.0
+
+# Downscale security-check screenshots before sending them to the app.
+Pillow>=10.0

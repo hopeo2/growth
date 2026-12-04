@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import base64
 import csv
+import io
 import json
 import logging
 import math
@@ -101,6 +103,58 @@ def _note_challenge(browser: Any) -> None:
         note_challenge(browser)
     except Exception:  # noqa: BLE001
         pass
+
+
+# Keep the screenshot small: it is stored in Postgres and sent through the
+# worker API, and the dashboard only needs enough detail to recognise the
+# prompt.
+MAX_CHALLENGE_SCREENSHOT = 2_000_000
+
+
+def _challenge_page_url(browser: Any) -> str | None:
+    """Return the current Instagram URL for the challenge, if available."""
+    try:
+        url = browser.current_url
+    except Exception:  # noqa: BLE001 - diagnostics are best-effort
+        return None
+    if not isinstance(url, str):
+        return None
+    url = url.strip()
+    return url[:1000] or None
+
+
+def _challenge_screenshot(browser: Any) -> str | None:
+    """Capture a downscaled JPEG data URL of the page Instagram is showing."""
+    try:
+        raw = browser.get_screenshot_as_png()
+    except Exception:  # noqa: BLE001 - screenshots are best-effort
+        return None
+    if not raw:
+        return None
+
+    # Pillow makes the payload small enough to store and poll safely. If it is
+    # not available, fall back to the raw PNG only when it is already small.
+    try:
+        from PIL import Image  # type: ignore import-not-found
+
+        image = Image.open(io.BytesIO(raw))
+        image.thumbnail((960, 960))
+        image = image.convert("RGB")
+        buffer = io.BytesIO()
+        image.save(buffer, format="JPEG", quality=80, optimize=True)
+        data = base64.b64encode(buffer.getvalue()).decode("ascii")
+        encoded = f"data:image/jpeg;base64,{data}"
+        if len(encoded) <= MAX_CHALLENGE_SCREENSHOT:
+            return encoded
+    except Exception:  # noqa: BLE001 - fall through to the raw screenshot
+        pass
+
+    try:
+        data = base64.b64encode(raw).decode("ascii")
+    except Exception:  # noqa: BLE001
+        return None
+    encoded = f"data:image/png;base64,{data}"
+    return encoded if len(encoded) <= MAX_CHALLENGE_SCREENSHOT else None
 
 
 def _per_run_limit(daily_cap: int, runs_per_day: int, fallback: int) -> int:
@@ -626,7 +680,11 @@ class JobRunner:
                 challenge = _consume_challenge()
             if challenge:
                 self._defer_security_check(
-                    job["id"], username, challenge, sink
+                    job["id"],
+                    username,
+                    challenge,
+                    sink,
+                    browser=instapy.browser,
                 )
                 raise JobDeferred(
                     f"Instagram showed a {challenge} check for @{username}"
@@ -649,7 +707,11 @@ class JobRunner:
             challenge = _consume_challenge()
             if challenge:
                 self._defer_security_check(
-                    job["id"], username, challenge, sink
+                    job["id"],
+                    username,
+                    challenge,
+                    sink,
+                    browser=instapy.browser,
                 )
                 raise JobDeferred(
                     f"Instagram showed a {challenge} check for @{username}"
@@ -687,7 +749,11 @@ class JobRunner:
             challenge = _consume_challenge()
             if challenge:
                 self._defer_security_check(
-                    job["id"], username, challenge, sink
+                    job["id"],
+                    username,
+                    challenge,
+                    sink,
+                    browser=instapy.browser,
                 )
                 raise JobDeferred(
                     f"Instagram showed a {challenge} check for @{username}"
@@ -727,14 +793,18 @@ class JobRunner:
     # -- growth ------------------------------------------------------------
 
     def _defer_security_check(
-        self, job_id: str, username: str, reason: str, sink: EventSink
+        self,
+        job_id: str,
+        username: str,
+        reason: str,
+        sink: EventSink,
+        browser: Any = None,
     ) -> None:
         """Park the job and tell the dashboard Instagram needs human action."""
         if reason == "recaptcha":
             message = (
-                f"Instagram is asking for a reCAPTCHA for @{username}, which a "
-                "headless worker cannot solve. Add a residential proxy on the "
-                "account and run the check again."
+                f"Instagram is asking for a reCAPTCHA for @{username}. Open "
+                "Instagram in a normal browser, complete the check, then retry."
             )
         elif reason == "suspended":
             message = (
@@ -751,7 +821,15 @@ class JobRunner:
 
         sink.add("warning", message=message)
         sink.flush()
-        self._api.security_check(job_id, reason, message)
+        screenshot = _challenge_screenshot(browser) if browser is not None else None
+        page_url = _challenge_page_url(browser) if browser is not None else None
+        self._api.security_check(
+            job_id,
+            reason,
+            message,
+            screenshot=screenshot,
+            page_url=page_url,
+        )
         logger.warning("Deferring job %s: %s", job_id, message)
 
     def _verification_code(

@@ -94,11 +94,24 @@ class WorkerApi:
         """Tell the app the job is waiting for a verification code."""
         self._post("request-code", {"jobId": job_id})
 
-    def security_check(self, job_id: str, reason: str, message: str) -> None:
+    def security_check(
+        self,
+        job_id: str,
+        reason: str,
+        message: str,
+        screenshot: str | None = None,
+        page_url: str | None = None,
+    ) -> None:
         """Tell the app Instagram is showing a check we cannot solve."""
         self._post(
             "security-check",
-            {"jobId": job_id, "reason": reason, "message": message},
+            {
+                "jobId": job_id,
+                "reason": reason,
+                "message": message,
+                "screenshot": screenshot,
+                "pageUrl": page_url,
+            },
         )
 
     def wait_for_code(

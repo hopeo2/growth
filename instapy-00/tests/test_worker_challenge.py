@@ -1,5 +1,6 @@
 """Tests for the worker's runtime security-check handling."""
 
+import base64
 import logging
 import sys
 from pathlib import Path
@@ -34,8 +35,10 @@ class _Api:
     def __init__(self):
         self.calls = []
 
-    def security_check(self, job_id, reason, message):
-        self.calls.append((job_id, reason, message))
+    def security_check(
+        self, job_id, reason, message, screenshot=None, page_url=None
+    ):
+        self.calls.append((job_id, reason, message, screenshot, page_url))
 
 
 class _Sink:
@@ -67,11 +70,42 @@ def test_suspended_security_check_message_is_specific():
 
     runner._defer_security_check("job-1", "chekke_00", "suspended", sink)
 
-    job_id, reason, message = runner._api.calls[0]
+    job_id, reason, message, _screenshot, _page_url = runner._api.calls[0]
     assert job_id == "job-1"
     assert reason == "suspended"
     assert "Confirm you're human" in message
     assert sink.events
+
+
+_PNG_1X1 = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk"
+    "+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+)
+
+
+class _ScreenshotBrowser:
+    current_url = "https://www.instagram.com/accounts/suspended/?next=%2F"
+
+    def get_screenshot_as_png(self):
+        return _PNG_1X1
+
+
+def test_security_check_includes_a_screenshot_and_page_url():
+    runner = JobRunner.__new__(JobRunner)
+    runner._api = _Api()
+
+    runner._defer_security_check(
+        "job-1",
+        "chekke_00",
+        "suspended",
+        _Sink(),
+        browser=_ScreenshotBrowser(),
+    )
+
+    _job_id, _reason, _message, screenshot, page_url = runner._api.calls[0]
+    assert screenshot is not None
+    assert screenshot.startswith("data:image/")
+    assert page_url.startswith("https://www.instagram.com/accounts/suspended/")
 
 
 class _FakeBrowser:
@@ -134,8 +168,12 @@ class _RunApi:
     def send_events(self, job_id, batch):
         return len(batch)
 
-    def security_check(self, job_id, reason, message):
-        self.security_calls.append((job_id, reason, message))
+    def security_check(
+        self, job_id, reason, message, screenshot=None, page_url=None
+    ):
+        self.security_calls.append(
+            (job_id, reason, message, screenshot, page_url)
+        )
 
     def complete(self, job_id, report):
         self.completed.append((job_id, report))
@@ -172,7 +210,7 @@ def test_login_challenge_parks_the_job_instead_of_succeeding(monkeypatch):
 
     assert api.completed == []
     assert api.security_calls
-    job_id, reason, message = api.security_calls[0]
+    job_id, reason, message, _screenshot, _page_url = api.security_calls[0]
     assert job_id == "job-1"
     assert reason == "suspended"
     assert "Confirm you're human" in message

@@ -474,6 +474,28 @@ export const jobs = pgTable(
 	],
 );
 
+/**
+ * A screenshot and description of an Instagram security check that the worker
+ * cannot solve. Kept out of `jobs` so the frequently-polled job lists do not
+ * carry a large image on every refresh; the account page fetches it once when
+ * the security-check card is shown.
+ */
+export const jobChallenges = pgTable("job_challenges", {
+	jobId: uuid("job_id")
+		.primaryKey()
+		.references(() => jobs.id, { onDelete: "cascade" }),
+	reason: text("reason").notNull().default("challenge"),
+	message: text("message"),
+	pageUrl: text("page_url"),
+	screenshot: text("screenshot"),
+	createdAt: timestamp("created_at", { withTimezone: true })
+		.notNull()
+		.defaultNow(),
+	updatedAt: timestamp("updated_at", { withTimezone: true })
+		.notNull()
+		.defaultNow(),
+});
+
 export const activityLogs = pgTable(
 	"activity_logs",
 	{

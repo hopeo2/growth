@@ -386,6 +386,7 @@ function AccountDetailPage() {
 				<SecurityCheckCard
 					accountId={account.id}
 					jobId={securityJob.id}
+					username={account.username}
 					message={securityJob.error ?? null}
 				/>
 			) : null}

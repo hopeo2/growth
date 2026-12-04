@@ -6,6 +6,7 @@ import {
 	instagramAccounts,
 	type Job,
 	type JsonObject,
+	jobChallenges,
 	jobs,
 } from "@/db";
 import { ensureGrowthSettings } from "./settings.server";
@@ -378,6 +379,7 @@ export async function cancelJob(userId: string, jobId: string): Promise<void> {
 			),
 		)
 		.returning({
+			id: jobs.id,
 			accountId: jobs.accountId,
 			type: jobs.type,
 			startedAt: jobs.startedAt,
@@ -385,6 +387,14 @@ export async function cancelJob(userId: string, jobId: string): Promise<void> {
 
 	const accountId = canceled[0]?.accountId;
 	if (accountId) {
+		// The parked challenge belongs to a job that no longer exists in an
+		// active state; do not keep its screenshot around.
+		await db.delete(jobChallenges).where(
+			inArray(
+				jobChallenges.jobId,
+				canceled.map((job) => job.id),
+			),
+		);
 		// A canceled growth run is still the last run the account attempted;
 		// keep the account page from showing an older successful run. Ignore
 		// runs that were canceled while still queued and never started.
@@ -433,6 +443,15 @@ export async function cancelActiveJobsForAccount(
 			),
 		)
 		.returning({ id: jobs.id, type: jobs.type, startedAt: jobs.startedAt });
+
+	if (canceled.length > 0) {
+		await db.delete(jobChallenges).where(
+			inArray(
+				jobChallenges.jobId,
+				canceled.map((job) => job.id),
+			),
+		);
+	}
 
 	if (
 		canceled.some((job) => job.type === "growth_run" && job.startedAt !== null)
@@ -789,10 +808,18 @@ export async function requestJobVerification(jobId: string): Promise<void> {
  * reCAPTCHA). The job is parked in `security_check` so the dashboard can
  * explain what is needed; it is not treated as a failure and is not retried
  * automatically.
+ *
+ * The challenge details (reason, page URL, screenshot) are stored separately
+ * from the job row: job lists are polled often and should not carry an image.
  */
 export async function markJobSecurityCheck(
 	jobId: string,
-	message: string,
+	params: {
+		message: string;
+		reason?: string | null;
+		pageUrl?: string | null;
+		screenshot?: string | null;
+	},
 ): Promise<void> {
 	const db = getDb();
 	const rows = await db
@@ -804,6 +831,7 @@ export async function markJobSecurityCheck(
 	if (!job) return;
 	if (job.status !== "queued" && job.status !== "running") return;
 
+	const message = params.message;
 	await db
 		.update(jobs)
 		.set({
@@ -816,13 +844,66 @@ export async function markJobSecurityCheck(
 		.where(eq(jobs.id, jobId));
 
 	await db
-		.update(instagramAccounts)
-		.set({
-			status: "verification_required",
-			lastError: message,
-			updatedAt: new Date(),
+		.insert(jobChallenges)
+		.values({
+			jobId,
+			reason: params.reason || "challenge",
+			message,
+			pageUrl: params.pageUrl ?? null,
+			screenshot: params.screenshot ?? null,
 		})
+		.onConflictDoUpdate({
+			target: jobChallenges.jobId,
+			set: {
+				reason: params.reason || "challenge",
+				message,
+				pageUrl: params.pageUrl ?? null,
+				screenshot: params.screenshot ?? null,
+				updatedAt: new Date(),
+			},
+		});
+
+	await db
+		.update(instagramAccounts)
+		.set({ lastError: message, updatedAt: new Date() })
 		.where(eq(instagramAccounts.id, job.accountId));
+
+	// Do not un-pause an account the user paused, and do not overwrite an
+	// error state: the security-check card is driven by the job itself.
+	await db
+		.update(instagramAccounts)
+		.set({ status: "verification_required", updatedAt: new Date() })
+		.where(
+			and(
+				eq(instagramAccounts.id, job.accountId),
+				inArray(instagramAccounts.status, ["active", "verification_required"]),
+			),
+		);
+}
+
+/** Challenge details for one of the signed-in user's own jobs. */
+export async function getJobChallenge(
+	userId: string,
+	jobId: string,
+): Promise<{
+	reason: string;
+	message: string | null;
+	pageUrl: string | null;
+	screenshot: string | null;
+} | null> {
+	const db = getDb();
+	const rows = await db
+		.select({
+			reason: jobChallenges.reason,
+			message: jobChallenges.message,
+			pageUrl: jobChallenges.pageUrl,
+			screenshot: jobChallenges.screenshot,
+		})
+		.from(jobChallenges)
+		.innerJoin(jobs, eq(jobChallenges.jobId, jobs.id))
+		.where(and(eq(jobChallenges.jobId, jobId), eq(jobs.userId, userId)))
+		.limit(1);
+	return rows[0] ?? null;
 }
 
 /**
