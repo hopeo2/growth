@@ -105,6 +105,23 @@ def _note_challenge(browser: Any) -> None:
         pass
 
 
+def _has_display() -> bool:
+    """Return True when this machine can show a Firefox window."""
+    return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+
+
+def _should_use_visible_verification(config: Config, job_type: str) -> bool:
+    """Decide whether this job should run Firefox visibly.
+
+    Only login checks get the visible handoff: a growth run stays headless so
+    it does not take over the desktop, and the dashboard's retry starts a
+    visible login check when the user needs to complete a check.
+    """
+    if not config.headless:
+        return True
+    return config.verify_visible and job_type == "login_check" and _has_display()
+
+
 # Keep the screenshot small: it is stored in Postgres and sent through the
 # worker API, and the dashboard only needs enough detail to recognise the
 # prompt.
@@ -363,6 +380,7 @@ def _load_instapy(config: Config):
     try:
         from instapy import InstaPy  # type: ignore import-not-found
         from instapy import browser as instapy_browser  # type: ignore import-not-found
+        from instapy import challenge_util  # type: ignore import-not-found
         from instapy import login_util  # type: ignore import-not-found
         from instapy.settings import Settings  # type: ignore import-not-found
     except ModuleNotFoundError as exc:
@@ -372,7 +390,7 @@ def _load_instapy(config: Config):
         ) from exc
 
     _tune_instapy_browser(instapy_browser, config)
-    return InstaPy, Settings, login_util
+    return InstaPy, Settings, login_util, challenge_util
 
 
 def _tune_instapy_browser(browser_module: Any, config: Config) -> None:
@@ -457,7 +475,7 @@ class JobRunner:
             account["credentials"], self._config.encryption_key
         )
 
-        InstaPy, Settings, login_util = _load_instapy(self._config)
+        InstaPy, Settings, login_util, challenge_util = _load_instapy(self._config)
 
         # A worker process can run several jobs. Start each one with a clean
         # challenge flag so a check seen on a previous account cannot make the
@@ -588,11 +606,33 @@ class JobRunner:
         instapy = None
         cancel_event = threading.Event()
         cancel_watcher = None
+
+        # A headless browser cannot solve Instagram's human checks. When the
+        # worker has a display, run login checks visibly so the user can
+        # complete the check in the worker's real session (the one with the
+        # right Instagram account), and wait for it below. Growth runs stay
+        # headless: if they hit a check they park, and the dashboard's retry
+        # starts a visible login check instead.
+        use_visible_verification = _should_use_visible_verification(
+            self._config, job_type
+        )
+        if (
+            self._config.verify_visible
+            and self._config.headless
+            and job_type == "login_check"
+            and not _has_display()
+        ):
+            logger.warning(
+                "WORKER_VERIFY_VISIBLE is enabled but no DISPLAY is set; "
+                "security checks will be parked for manual handling."
+            )
         try:
             instapy = InstaPy(
                 username=username,
                 password=password,
-                headless_browser=self._config.headless,
+                headless_browser=(
+                    self._config.headless and not use_visible_verification
+                ),
                 show_logs=False,
                 log_handler=handler,
                 # Skip the external IP probe and image downloads: both make
@@ -678,6 +718,21 @@ class JobRunner:
             # Treat that the same way instead of calling the login "failed".
             if not challenge:
                 challenge = _consume_challenge()
+            if challenge and use_visible_verification:
+                # The browser is visible with the account's real session. Let
+                # the user complete the check in that window and continue the
+                # run instead of parking it for a later retry.
+                challenge = self._wait_for_visible_verification(
+                    instapy,
+                    job["id"],
+                    username,
+                    challenge,
+                    sink,
+                    progress,
+                    cancel_event,
+                    login_util,
+                    challenge_util,
+                )
             if challenge:
                 self._defer_security_check(
                     job["id"],
@@ -790,7 +845,120 @@ class JobRunner:
                     logger.warning("InstaPy shutdown failed: %s", exc)
             _reset_logger(username, Settings)
 
-    # -- growth ------------------------------------------------------------
+    # -- security checks --------------------------------------------------
+
+    def _wait_for_visible_verification(
+        self,
+        instapy: Any,
+        job_id: str,
+        username: str,
+        reason: str,
+        sink: EventSink,
+        progress: Any,
+        cancel_event: threading.Event,
+        login_util: Any,
+        challenge_util: Any,
+    ) -> str | None:
+        """Wait for the user to finish a check in the visible Firefox window.
+
+        Returns ``None`` once the session is usable again, or the last reason
+        when the wait times out so the caller can park the job.
+        """
+        message = (
+            f"Instagram is showing a {reason} check for @{username}. A Firefox "
+            "window is open on the worker machine; complete the check there. "
+            "The worker will continue automatically."
+        )
+        logger.warning(message)
+        sink.add("warning", message=message)
+        sink.flush()
+        progress(25)
+
+        deadline = time.monotonic() + max(
+            1.0, self._config.verify_timeout_seconds
+        )
+        poll_seconds = max(0.2, self._config.verify_poll_seconds)
+        last_reason = reason
+
+        while time.monotonic() < deadline:
+            if cancel_event.is_set():
+                raise JobCanceled("Job canceled by the user")
+
+            try:
+                current = challenge_util.detect_security_challenge(
+                    instapy.browser
+                )
+            except Exception:  # noqa: BLE001 - the page may be mid-navigation
+                current = None
+
+            if current is not None:
+                last_reason = current
+                time.sleep(poll_seconds)
+                continue
+
+            # The challenge page is gone. The user probably clicked through;
+            # retry the login so InstaPy can confirm the session and continue.
+            logger.info(
+                "Verification page cleared for @%s; confirming the login",
+                username,
+            )
+            try:
+                instapy.aborting = False
+            except Exception:  # noqa: BLE001
+                pass
+            login_util.consume_login_challenge()
+            challenge_util.clear_challenge()
+            login_util.set_security_code_provider(
+                lambda: self._verification_code(
+                    job_id,
+                    username,
+                    sink,
+                    progress,
+                    should_stop=cancel_event.is_set,
+                )
+            )
+            login_util.set_abort_provider(cancel_event.is_set)
+            try:
+                instapy.login()
+            except login_util.LoginAborted as exc:
+                raise JobCanceled("Login canceled by the user") from exc
+            finally:
+                login_util.set_security_code_provider(None)
+                login_util.set_abort_provider(None)
+
+            challenge_util.clear_challenge()
+            still = login_util.consume_login_challenge()
+            if still:
+                last_reason = still
+                logger.info(
+                    "Instagram still shows a %s check; waiting for @%s",
+                    still,
+                    username,
+                )
+                time.sleep(poll_seconds)
+                continue
+
+            if not getattr(instapy, "aborting", False):
+                progress(60)
+                sink.add(
+                    "login",
+                    message=f"Verified @{username} and signed in",
+                )
+                sink.flush()
+                return None
+
+            logger.info(
+                "Login still not confirmed for @%s; waiting for the check",
+                username,
+            )
+            time.sleep(poll_seconds)
+
+        logger.warning(
+            "Visible verification for @%s timed out after %ss",
+            username,
+            int(self._config.verify_timeout_seconds),
+        )
+        return last_reason
 
     def _defer_security_check(
         self,
@@ -803,20 +971,20 @@ class JobRunner:
         """Park the job and tell the dashboard Instagram needs human action."""
         if reason == "recaptcha":
             message = (
-                f"Instagram is asking for a reCAPTCHA for @{username}. Open "
-                "Instagram in a normal browser, complete the check, then retry."
+                f"Instagram is asking for a reCAPTCHA for @{username}. Complete "
+                "it in the worker's browser window, then retry from the "
+                "dashboard."
             )
         elif reason == "suspended":
             message = (
                 f"Instagram is showing a suspension or 'Confirm you're human' "
-                f"page for @{username}. Open Instagram, complete the check, "
-                "then run the account again."
+                f"page for @{username}. Complete the check for this account, "
+                "then retry from the dashboard."
             )
         else:
             message = (
-                f"Instagram is showing a security check for @{username} that "
-                "the worker cannot complete automatically. Review the account "
-                "and run the check again."
+                f"Instagram is showing a security check for @{username}. "
+                "Complete it for this account, then retry from the dashboard."
             )
 
         sink.add("warning", message=message)

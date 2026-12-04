@@ -84,65 +84,53 @@ export function SecurityCheckCard({
 	const intro = isSuspended
 		? t(
 				{
-					fa: "اینستاگرام از @{username} می‌خواهد تأیید کند که انسان است. ورکر تا انجام این مرحله متوقف می‌ماند.",
-					en: "Instagram is asking @{username} to confirm the account is human. The worker is paused until this is done.",
+					fa: "اینستاگرام از @{username} می‌خواهد تأیید کند که انسان است. این بررسی به نشست مرورگر ورکر تعلق دارد.",
+					en: "Instagram is asking @{username} to confirm the account is human. This check belongs to the worker's browser session.",
 				},
 				{ username },
 			)
 		: isRecaptcha
 			? t({
-					fa: "اینستاگرام یک کپچا نشان داده که مرورگر بدون پنجره ورکر نمی‌تواند آن را حل کند.",
-					en: "Instagram is showing a reCAPTCHA. The worker's headless browser cannot solve it.",
+					fa: "اینستاگرام یک کپچا نشان داده است. این بررسی به نشست مرورگر ورکر تعلق دارد.",
+					en: "Instagram is showing a reCAPTCHA. This check belongs to the worker's browser session.",
 				})
 			: t({
-					fa: "اینستاگرام یک بررسی امنیتی نشان داده که ورکر نمی‌تواند خودکار انجام دهد.",
-					en: "Instagram is showing a security check the worker cannot complete automatically.",
+					fa: "اینستاگرام یک بررسی امنیتی نشان داده که باید در نشست مرورگر ورکر کامل شود.",
+					en: "Instagram is showing a security check that must be completed in the worker's browser session.",
 				});
 
-	const steps = isSuspended
-		? [
-				t({
-					fa: "اینستاگرام را در یک مرورگر عادی یا اپلیکیشن باز کنید و به @{username} وارد شوید.",
-					en: "Open Instagram in a normal browser or the app and sign in as @{username}.",
-				}),
-				t({
-					fa: "مرحله «Confirm you're human» یا هر تأیید امنیتی دیگری را کامل کنید.",
-					en: "Complete the “Confirm you're human” step or any other security prompt.",
-				}),
-				t({
-					fa: "به این صفحه برگردید و «تأیید را انجام دادم — دوباره تلاش کن» را بزنید.",
-					en: "Come back here and press “I completed it — retry”.",
-				}),
-			]
+	const checkLabel = isSuspended
+		? t({
+				fa: "مرحله «Confirm you're human»",
+				en: "the “Confirm you're human” step",
+			})
 		: isRecaptcha
-			? [
-					t({
-						fa: "اینستاگرام را در یک مرورگر عادی باز کنید و به @{username} وارد شوید.",
-						en: "Open Instagram in a normal browser and sign in as @{username}.",
-					}),
-					t({
-						fa: "کپچا و هر بررسی امنیتی که نمایش داده می‌شود را کامل کنید.",
-						en: "Complete the reCAPTCHA and any security prompt shown.",
-					}),
-					t({
-						fa: "به این صفحه برگردید و «تأیید را انجام دادم — دوباره تلاش کن» را بزنید.",
-						en: "Come back here and press “I completed it — retry”.",
-					}),
-				]
-			: [
-					t({
-						fa: "اینستاگرام را در یک مرورگر عادی باز کنید و به @{username} وارد شوید.",
-						en: "Open Instagram in a normal browser and sign in as @{username}.",
-					}),
-					t({
-						fa: "بررسی امنیتی نمایش‌داده‌شده را کامل کنید.",
-						en: "Complete the security check Instagram is showing.",
-					}),
-					t({
-						fa: "به این صفحه برگردید و دوباره تلاش کنید.",
-						en: "Return here and retry.",
-					}),
-				];
+			? t({ fa: "کپچا", en: "the reCAPTCHA" })
+			: t({ fa: "بررسی امنیتی", en: "the security check" });
+
+	const steps = [
+		t(
+			{
+				fa: "دکمه «تلاش دوباره تأیید» را بزنید. اگر پنجره فایرفاکس روی دستگاه ورکر باز شد، {check} را همان‌جا کامل کنید؛ ورکر خودکار ادامه می‌دهد.",
+				en: "Press “Retry verification”. If a Firefox window opens on the worker machine, complete {check} there; the worker continues automatically.",
+			},
+			{ check: checkLabel },
+		),
+		t(
+			{
+				fa: "اگر پنجره‌ای باز نشد، اینستاگرام را در یک پنجره ناشناس باز کنید و به @{username} وارد شوید.",
+				en: "If no window opens, open Instagram in a private window and sign in as @{username}.",
+			},
+			{ username },
+		),
+		t(
+			{
+				fa: "{check} را کامل کنید، سپس به این صفحه برگردید و دوباره «تلاش دوباره تأیید» را بزنید.",
+				en: "Complete {check}, then come back here and press “Retry verification” again.",
+			},
+			{ check: checkLabel },
+		),
+	];
 
 	async function retry() {
 		await run(async () => {
@@ -151,10 +139,11 @@ export function SecurityCheckCard({
 		});
 	}
 
-	const instagramUrl =
-		challenge?.pageUrl?.startsWith("https://www.instagram.com/") === true
-			? challenge.pageUrl
-			: "https://www.instagram.com/";
+	// Never open the worker's challenge URL: it is tied to the worker's
+	// session. In a browser signed in to another Instagram account, that URL
+	// can show the check for the wrong account. Send the user to the login
+	// page and let them sign in as the account that needs verification.
+	const instagramUrl = "https://www.instagram.com/accounts/login/";
 
 	return (
 		<Card>
@@ -168,6 +157,16 @@ export function SecurityCheckCard({
 			<CardBody>
 				<Stack spacing={2}>
 					<Alert tone="warning">{challenge?.message ?? message ?? intro}</Alert>
+
+					<Alert tone="info">
+						{t(
+							{
+								fa: "این بررسی متعلق به @{username} است. «تلاش دوباره تأیید» را بزنید؛ اگر پنجره فایرفاکس روی دستگاه ورکر باز شد، بررسی را همان‌جا کامل کنید تا ورکر خودکار ادامه دهد. در غیر این صورت اینستاگرام را در یک پنجره ناشناس باز کنید و به @{username} وارد شوید تا تأیید برای حساب دیگری انجام نشود.",
+								en: "This check belongs to @{username}. Press “Retry verification”. If a Firefox window opens on the worker machine, complete the check there and the worker will continue automatically. Otherwise open Instagram in a private window and sign in as @{username}, so you don't complete the check for another account.",
+							},
+							{ username },
+						)}
+					</Alert>
 
 					<Typography variant="body2" color="text.secondary">
 						{intro}
@@ -244,8 +243,8 @@ export function SecurityCheckCard({
 					<Stack direction="row" spacing={1} sx={{ flexWrap: "wrap" }}>
 						<Button loading={pending} onClick={retry}>
 							{t({
-								fa: "تأیید را انجام دادم — دوباره تلاش کن",
-								en: "I completed it — retry",
+								fa: "تلاش دوباره تأیید",
+								en: "Retry verification",
 							})}
 						</Button>
 						<Button
@@ -254,7 +253,10 @@ export function SecurityCheckCard({
 								window.open(instagramUrl, "_blank", "noopener,noreferrer")
 							}
 						>
-							{t({ fa: "باز کردن اینستاگرام", en: "Open Instagram" })}
+							{t({
+								fa: "باز کردن ورود اینستاگرام",
+								en: "Open Instagram login",
+							})}
 						</Button>
 						<Button
 							variant="outline"
@@ -266,10 +268,13 @@ export function SecurityCheckCard({
 					</Stack>
 
 					<Typography variant="caption" color="text.secondary">
-						{t({
-							fa: "پس از انجام تأیید، دوباره بررسی ورود اجرا می‌شود. اگر اینستاگرام هنوز بررسی را نشان دهد، همین کارت دوباره ظاهر می‌شود.",
-							en: "Retry runs a fresh login check. If Instagram still shows the check, this card will appear again.",
-						})}
+						{t(
+							{
+								fa: "تلاش دوباره یک بررسی ورود تازه اجرا می‌کند. اگر پنجره‌ای روی دستگاه ورکر باز شود، بررسی را همان‌جا کامل کنید؛ وگرنه ابتدا با پنجره ناشناس به @{username} وارد شوید و سپس دوباره تلاش کنید.",
+								en: "Retry runs a fresh login check. If a window opens on the worker machine, complete the check there; otherwise sign in as @{username} in a private window first, then retry.",
+							},
+							{ username },
+						)}
 					</Typography>
 				</Stack>
 			</CardBody>

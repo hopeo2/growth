@@ -85,6 +85,10 @@ Both modes share login, verification-code handling, cancellation and the
    WORKER_NAME="worker-1"
    WORKER_POLL_SECONDS="3"
    WORKER_HEADLESS="true"
+   # On a desktop, open a visible Firefox window for Instagram human checks.
+   # On a headless server leave this false and handle the dashboard card.
+   WORKER_VERIFY_VISIBLE="false"
+   WORKER_VERIFY_TIMEOUT_SECONDS="600"
    # Faster Selenium waits; raise them if Instagram is slow on your network.
    WORKER_PAGE_DELAY="5"
    WORKER_PAGE_LOAD_TIMEOUT="20"
@@ -98,6 +102,15 @@ Both modes share login, verification-code handling, cancellation and the
 
    `WORKER_API_URL` overrides `APP_ORIGIN` if the API is reachable at a
    different address.
+
+   With `WORKER_VERIFY_VISIBLE=true`, login checks run in a visible Firefox
+   window on the worker machine. Complete the check in that window: it is the
+   worker's real session for the right Instagram account, and the worker
+   continues automatically once the page is usable again. The window is only
+   kept open for `WORKER_VERIFY_TIMEOUT_SECONDS`; after that the job is parked
+   in `security_check` with a screenshot for the dashboard. Growth runs stay
+   headless and park if they hit a check, so retry from the dashboard starts a
+   visible login check.
 
 ## Proxies (required in some countries)
 

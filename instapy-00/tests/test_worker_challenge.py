@@ -152,6 +152,12 @@ class _FakeLoginUtil:
         return "suspended"
 
 
+class _FakeChallengeUtil:
+    @staticmethod
+    def clear_challenge():
+        pass
+
+
 class _FakeSettings:
     loggers = {}
 
@@ -183,6 +189,9 @@ def test_login_challenge_parks_the_job_instead_of_succeeding(monkeypatch):
     config = SimpleNamespace(
         encryption_key="test",
         headless=True,
+        verify_visible=False,
+        verify_timeout_seconds=1,
+        verify_poll_seconds=0.01,
         page_delay=5,
         page_load_timeout=20,
         implicit_wait=1,
@@ -197,7 +206,12 @@ def test_login_challenge_parks_the_job_instead_of_succeeding(monkeypatch):
     monkeypatch.setattr(
         runner_module,
         "_load_instapy",
-        lambda _config: (_FakeInstaPy, _FakeSettings, _FakeLoginUtil),
+        lambda _config: (
+            _FakeInstaPy,
+            _FakeSettings,
+            _FakeLoginUtil,
+            _FakeChallengeUtil,
+        ),
     )
 
     api = _RunApi()
@@ -214,3 +228,121 @@ def test_login_challenge_parks_the_job_instead_of_succeeding(monkeypatch):
     assert job_id == "job-1"
     assert reason == "suspended"
     assert "Confirm you're human" in message
+
+
+class _VisibleLoginUtil:
+    class LoginAborted(Exception):
+        pass
+
+    def __init__(self):
+        self.provider_calls = 0
+
+    def set_security_code_provider(self, provider):
+        self.provider_calls += 1
+
+    def set_abort_provider(self, provider):
+        pass
+
+    def consume_login_challenge(self):
+        return None
+
+
+class _VisibleChallengeUtil:
+    def __init__(self, reasons):
+        self.reasons = list(reasons)
+        self.cleared = 0
+
+    def detect_security_challenge(self, browser):
+        return self.reasons.pop(0) if self.reasons else None
+
+    def clear_challenge(self):
+        self.cleared += 1
+
+
+class _VisibleInstaPy:
+    def __init__(self):
+        self.browser = _Browser("https://www.instagram.com/")
+        self.aborting = True
+        self.login_calls = 0
+
+    def login(self):
+        self.login_calls += 1
+        self.aborting = False
+
+
+def _visible_runner():
+    runner = JobRunner.__new__(JobRunner)
+    runner._config = SimpleNamespace(
+        verify_timeout_seconds=1,
+        verify_poll_seconds=0.01,
+    )
+    runner._api = _Api()
+    return runner
+
+
+def test_visible_verification_resumes_after_the_user_finishes(monkeypatch):
+    monkeypatch.setattr(runner_module.time, "sleep", lambda _seconds: None)
+    runner = _visible_runner()
+    instapy = _VisibleInstaPy()
+    sink = _Sink()
+    progress = []
+    login_util = _VisibleLoginUtil()
+    challenge_util = _VisibleChallengeUtil(["suspended", None])
+
+    result = runner._wait_for_visible_verification(
+        instapy,
+        "job-1",
+        "chekke_00",
+        "suspended",
+        sink,
+        progress.append,
+        SimpleNamespace(is_set=lambda: False),
+        login_util,
+        challenge_util,
+    )
+
+    assert result is None
+    assert instapy.login_calls == 1
+    assert instapy.aborting is False
+    assert 25 in progress and 60 in progress
+    assert any(
+        "Verified @chekke_00" in (message or "") for _, message in sink.events
+    )
+
+
+def test_visible_verification_times_out_and_returns_the_reason(monkeypatch):
+    monkeypatch.setattr(runner_module.time, "sleep", lambda _seconds: None)
+    times = iter([0.0, 0.0, 2.0, 2.0])
+    monkeypatch.setattr(runner_module.time, "monotonic", lambda: next(times))
+    runner = _visible_runner()
+    instapy = _VisibleInstaPy()
+    challenge_util = _VisibleChallengeUtil(["suspended"] * 10)
+
+    result = runner._wait_for_visible_verification(
+        instapy,
+        "job-1",
+        "chekke_00",
+        "suspended",
+        _Sink(),
+        lambda _percent: None,
+        SimpleNamespace(is_set=lambda: False),
+        _VisibleLoginUtil(),
+        challenge_util,
+    )
+
+    assert result == "suspended"
+    assert instapy.login_calls == 0
+
+
+def test_visible_verification_is_only_used_for_login_checks(monkeypatch):
+    monkeypatch.setattr(runner_module, "_has_display", lambda: True)
+    config = SimpleNamespace(headless=True, verify_visible=True)
+
+    assert runner_module._should_use_visible_verification(config, "login_check")
+    assert not runner_module._should_use_visible_verification(config, "growth_run")
+
+    monkeypatch.setattr(runner_module, "_has_display", lambda: False)
+    assert not runner_module._should_use_visible_verification(config, "login_check")
+
+    config = SimpleNamespace(headless=False, verify_visible=False)
+    assert runner_module._should_use_visible_verification(config, "growth_run")

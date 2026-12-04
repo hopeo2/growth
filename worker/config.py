@@ -48,6 +48,9 @@ class Config:
     concurrency: int
     instapy_path: Path
     headless: bool
+    verify_visible: bool
+    verify_timeout_seconds: float
+    verify_poll_seconds: float
     version: str
     default_proxy: str | None
     code_timeout_seconds: float
@@ -82,6 +85,15 @@ def load_config() -> Config:
         instapy_path=instapy_path,
         headless=os.getenv("WORKER_HEADLESS", "true").lower()
         in {"1", "true", "yes", "on"},
+        # When Instagram shows a human check, a headless browser cannot solve
+        # it. On a machine with a display, open the worker's real Firefox
+        # session visibly and wait for the user to finish the check there.
+        verify_visible=os.getenv("WORKER_VERIFY_VISIBLE", "false").lower()
+        in {"1", "true", "yes", "on"},
+        verify_timeout_seconds=float(
+            os.getenv("WORKER_VERIFY_TIMEOUT_SECONDS", "600")
+        ),
+        verify_poll_seconds=float(os.getenv("WORKER_VERIFY_POLL_SECONDS", "3")),
         version="0.1.0",
         default_proxy=(os.getenv("WORKER_DEFAULT_PROXY") or "").strip() or None,
         code_timeout_seconds=float(
