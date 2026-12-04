@@ -1,6 +1,7 @@
 import { createRouter as createTanStackRouter } from "@tanstack/react-router";
 
 import { PageLoader } from "@/components/loading";
+import { ErrorPage } from "@/components/status-screens";
 import { routeTree } from "./routeTree.gen";
 
 export function getRouter() {
@@ -12,6 +13,7 @@ export function getRouter() {
 		defaultPendingComponent: () => <PageLoader />,
 		defaultPendingMs: 120,
 		defaultPendingMinMs: 320,
+		defaultErrorComponent: ErrorPage,
 	});
 
 	return router;

@@ -1,5 +1,6 @@
 import { createRootRoute, HeadContent, Scripts } from "@tanstack/react-router";
 
+import { NotFoundPage } from "@/components/status-screens";
 import { getCurrentUser } from "@/lib/auth.functions";
 import { dirFor } from "@/lib/i18n";
 import { getLanguageFn } from "@/lib/i18n.functions";
@@ -36,6 +37,7 @@ export const Route = createRootRoute({
 		return { session, lang, themeMode, timeZone, now: Date.now() };
 	},
 	shellComponent: RootDocument,
+	notFoundComponent: NotFoundPage,
 });
 
 function RootDocument({ children }: { children: React.ReactNode }) {

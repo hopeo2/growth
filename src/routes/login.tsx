@@ -34,7 +34,10 @@ export const Route = createFileRoute("/login")({
 	}),
 	beforeLoad: ({ context, search }) => {
 		if (context.session) {
-			throw redirect({ to: search.redirect ?? "/dashboard" });
+			// `search.redirect` is a full href (it comes from `location.href`), so
+			// it can carry a query string or hash. `href` parses those correctly;
+			// `to` would bake them into the pathname and fail to match a route.
+			throw redirect({ href: search.redirect ?? "/dashboard" });
 		}
 	},
 	component: LoginPage,
@@ -57,7 +60,10 @@ function LoginPage() {
 		try {
 			await signInFn({ data: { email, password } });
 			await router.invalidate();
-			await router.navigate({ to: redirectTo });
+			// `redirectTo` is an href (from `location.href`), which may include a
+			// query string or hash. Use `href` so those are parsed instead of
+			// being treated as part of the path.
+			await router.navigate({ href: redirectTo });
 		} catch (caught) {
 			setError(errorMessage(caught));
 		} finally {
