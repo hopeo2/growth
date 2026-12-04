@@ -1,0 +1,178 @@
+"""Tests for the worker's runtime security-check handling."""
+
+import logging
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+import instapy.challenge_util as challenge_util
+
+# The worker package lives at the repository root, not inside instapy-00.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+# The worker needs `cryptography`; skip these checks in the InstaPy-only venv.
+pytest.importorskip("cryptography")
+
+import worker.runner as runner_module  # noqa: E402
+from worker.runner import (  # noqa: E402
+    JobDeferred,
+    JobRunner,
+    _challenge_pending,
+    _clear_challenge,
+    _consume_challenge,
+)
+
+
+class _Browser:
+    def __init__(self, url):
+        self.current_url = url
+
+
+class _Api:
+    def __init__(self):
+        self.calls = []
+
+    def security_check(self, job_id, reason, message):
+        self.calls.append((job_id, reason, message))
+
+
+class _Sink:
+    def __init__(self):
+        self.events = []
+
+    def add(self, level, message=None, **kwargs):
+        self.events.append((level, message))
+
+    def flush(self):
+        pass
+
+
+def test_runner_helpers_round_trip_a_challenge():
+    _clear_challenge()
+    challenge_util.note_challenge(
+        _Browser("https://www.instagram.com/accounts/suspended/")
+    )
+
+    assert _challenge_pending() == "suspended"
+    assert _consume_challenge() == "suspended"
+    assert _challenge_pending() is None
+
+
+def test_suspended_security_check_message_is_specific():
+    runner = JobRunner.__new__(JobRunner)
+    runner._api = _Api()
+    sink = _Sink()
+
+    runner._defer_security_check("job-1", "chekke_00", "suspended", sink)
+
+    job_id, reason, message = runner._api.calls[0]
+    assert job_id == "job-1"
+    assert reason == "suspended"
+    assert "Confirm you're human" in message
+    assert sink.events
+
+
+class _FakeBrowser:
+    def set_window_size(self, *args):
+        pass
+
+    def set_page_load_timeout(self, *args):
+        pass
+
+    def implicitly_wait(self, *args):
+        pass
+
+
+class _FakeInstaPy:
+    def __init__(self, **kwargs):
+        self.browser = _FakeBrowser()
+        self.logger = logging.getLogger("test-challenge")
+        self.logfolder = "/tmp"
+        self.aborting = False
+        self.username = kwargs.get("username")
+
+    def login(self):
+        # What InstaPy does when login_util records a challenge.
+        self.aborting = True
+
+    def end(self):
+        pass
+
+
+class _FakeLoginUtil:
+    class LoginAborted(Exception):
+        pass
+
+    @staticmethod
+    def set_security_code_provider(provider):
+        pass
+
+    @staticmethod
+    def set_abort_provider(provider):
+        pass
+
+    @staticmethod
+    def consume_login_challenge():
+        return "suspended"
+
+
+class _FakeSettings:
+    loggers = {}
+
+
+class _RunApi:
+    def __init__(self):
+        self.progress_values = []
+        self.security_calls = []
+        self.completed = []
+
+    def progress(self, job_id, percent):
+        self.progress_values.append(percent)
+
+    def send_events(self, job_id, batch):
+        return len(batch)
+
+    def security_check(self, job_id, reason, message):
+        self.security_calls.append((job_id, reason, message))
+
+    def complete(self, job_id, report):
+        self.completed.append((job_id, report))
+
+
+def test_login_challenge_parks_the_job_instead_of_succeeding(monkeypatch):
+    config = SimpleNamespace(
+        encryption_key="test",
+        headless=True,
+        page_delay=5,
+        page_load_timeout=20,
+        implicit_wait=1,
+        window_width=1366,
+        window_height=900,
+        code_timeout_seconds=1,
+        default_proxy=None,
+        instapy_path=Path("instapy-00"),
+    )
+
+    monkeypatch.setattr(runner_module, "decrypt_secret", lambda *args: "pw")
+    monkeypatch.setattr(
+        runner_module,
+        "_load_instapy",
+        lambda _config: (_FakeInstaPy, _FakeSettings, _FakeLoginUtil),
+    )
+
+    api = _RunApi()
+    runner = JobRunner(config, api)
+    job = {"id": "job-1", "type": "login_check", "payload": {}}
+    account = {"username": "chekke_00", "credentials": "encrypted"}
+
+    with pytest.raises(JobDeferred):
+        runner.run(job, account)
+
+    assert api.completed == []
+    assert api.security_calls
+    job_id, reason, message = api.security_calls[0]
+    assert job_id == "job-1"
+    assert reason == "suspended"
+    assert "Confirm you're human" in message

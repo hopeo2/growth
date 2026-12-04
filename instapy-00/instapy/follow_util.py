@@ -8,6 +8,7 @@ from selenium.common.exceptions import WebDriverException
 from selenium.webdriver.common.by import By
 
 # import InstaPy modules
+from .challenge_util import note_challenge, pending_challenge
 from .util import (
     get_username_from_id,
     is_page_available,
@@ -53,6 +54,12 @@ def get_following_status(
     if track == "profile":
         ig_homepage = "https://www.instagram.com/"
         web_address_navigator(browser, ig_homepage + person)
+        if note_challenge(browser):
+            logger.warning(
+                "Instagram is showing a security check; cannot read the "
+                "profile of '{}'.".format(person)
+            )
+            return "UNAVAILABLE", None
 
     failure_msg = "--> Unable to detect the following status of '{}'!"
     user_inaccessible_msg = (
@@ -62,6 +69,12 @@ def get_following_status(
 
     # check if the page is available
     valid_page = is_page_available(browser, logger)
+    if pending_challenge():
+        logger.warning(
+            "Instagram is showing a security check; cannot read the profile "
+            "of '{}'.".format(person)
+        )
+        return "UNAVAILABLE", None
     if not valid_page:
         logger.warning(user_inaccessible_msg)
         person_new = verify_username_by_id(
@@ -96,6 +109,12 @@ def get_following_status(
 
         following_status, follow_button = find_visible_follow_button(browser)
         if follow_button is None:
+            if pending_challenge():
+                logger.warning(
+                    "Instagram is showing a security check; cannot read the "
+                    "profile of '{}'.".format(person)
+                )
+                return "UNAVAILABLE", None
             # cannot find any of the expected buttons
             logger.error(failure_msg.format(person))
             return "UNAVAILABLE", None

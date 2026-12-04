@@ -37,6 +37,7 @@ from selenium.common.exceptions import (
 # import InstaPy modules
 from . import __version__
 from .browser import close_browser, set_selenium_local_session
+from .challenge_util import pending_challenge
 from .clarifai_util import check_image
 from .comment_util import (
     choose_comment,
@@ -68,7 +69,7 @@ from .like_util import (
     like_image,
     verify_liking,
 )
-from .login_util import login_user
+from .login_util import login_user, pending_login_challenge
 from .pods_util import (
     comment_restriction,
     get_recent_posts_from_pods,
@@ -491,6 +492,19 @@ class InstaPy:
             )
             highlight_print(self.username, message, "login", "critical", self.logger)
 
+            self.aborting = True
+            return self
+
+        # `login_user` returns True for a challenge page so the runner can
+        # park the job. Do not pretend the login succeeded or run the rest of
+        # the post-login setup against an empty page.
+        if pending_login_challenge():
+            message = (
+                "Instagram is showing a security check; stopping the login."
+            )
+            highlight_print(
+                self.username, message, "login", "warning", self.logger
+            )
             self.aborting = True
             return self
 
@@ -2748,8 +2762,23 @@ class InstaPy:
                     self.logger,
                 )
             except NoSuchElementException:
+                if pending_challenge():
+                    self.logger.warning(
+                        "Instagram is showing a security check; stopping "
+                        "hashtag activity."
+                    )
+                    self.aborting = True
+                    break
                 self.logger.info("Too few images, skipping this tag")
                 continue
+
+            if pending_challenge():
+                self.logger.warning(
+                    "Instagram is showing a security check; stopping hashtag "
+                    "activity."
+                )
+                self.aborting = True
+                break
 
             handled_before = liked_img + already_liked
 
@@ -5786,8 +5815,23 @@ class InstaPy:
                     self.logger,
                 )
             except NoSuchElementException:
+                if pending_challenge():
+                    self.logger.warning(
+                        "Instagram is showing a security check; stopping "
+                        "hashtag activity."
+                    )
+                    self.aborting = True
+                    break
                 self.logger.info("Too few images, skipping this tag")
                 continue
+
+            if pending_challenge():
+                self.logger.warning(
+                    "Instagram is showing a security check; stopping hashtag "
+                    "activity."
+                )
+                self.aborting = True
+                break
 
             for i, link in enumerate(links):
                 if (

@@ -19,6 +19,7 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
 
 # import InstaPy modules
+from .challenge_util import clear_challenge, detect_security_challenge
 from .exceptions import InstaPyError
 from .time_util import sleep
 from .util import (
@@ -73,6 +74,11 @@ def set_security_code_provider(provider):
     """Register (or clear, with ``None``) the verification-code provider."""
     global _security_code_provider
     _security_code_provider = provider
+
+
+def pending_login_challenge():
+    """Return the unsolvable login challenge last seen, without clearing it."""
+    return _login_challenge
 
 
 def consume_login_challenge():
@@ -596,7 +602,6 @@ def _is_validating_code(browser):
 SECURITY_CHECK_MARKERS = (
     "i'm not a robot",
     "i’m not a robot",
-    "recaptcha",
     "unusual activity",
     "suspicious activity",
     "we detected automated",
@@ -606,6 +611,10 @@ SECURITY_CHECK_MARKERS = (
 
 def _needs_security_check(browser):
     """Return a short reason when Instagram shows an unsolvable check."""
+    reason = detect_security_challenge(browser)
+    if reason:
+        return reason
+
     try:
         current_url = browser.current_url.lower()
     except WebDriverException:
@@ -619,13 +628,33 @@ def _needs_security_check(browser):
     except WebDriverException:
         page_text = ""
 
-    if "recaptcha" in page_text or "not a robot" in page_text:
+    if "not a robot" in page_text:
         return "recaptcha"
 
     if any(marker in page_text for marker in SECURITY_CHECK_MARKERS):
         return "challenge"
 
     return None
+
+
+def _record_login_challenge(browser, logger):
+    """Remember a login challenge so the runner can park the job.
+
+    Returns ``True`` when Instagram is showing a page that needs human action.
+    The caller should stop the normal login flow and let the runner report the
+    challenge instead of treating it as a bad password or an expired cookie.
+    """
+    reason = _needs_security_check(browser)
+    if reason is None:
+        return False
+
+    global _login_challenge
+    _login_challenge = reason
+    logger.warning(
+        "- Instagram is showing a security check ({}); stopping the login "
+        "so the dashboard can ask for it to be handled.".format(reason)
+    )
+    return True
 
 
 def _dump_login_debug(browser, logger, directory, label="login"):
@@ -986,6 +1015,10 @@ def login_user(
     want_check_browser,
 ):
     """Logins the user with the given username and password"""
+    global _login_challenge
+    _login_challenge = None
+    clear_challenge()
+
     if not username:
         raise InstaPyError(
             "Username not provided. Pass it to InstaPy(username=...) or set "
@@ -1065,6 +1098,11 @@ def login_user(
     except (WebDriverException, OSError, IOError):
         # Just info the user, not an error
         logger.info("- Cookie file not found, creating cookie...")
+
+    if not login_state and cookie_loaded and _record_login_challenge(
+        browser, logger
+    ):
+        return True
 
     if login_state and cookie_loaded:
         # Cookie loaded and joined IG, dismiss following features if availables
@@ -1152,6 +1190,8 @@ def login_user(
                 break
 
         if login_elem is None:
+            if _record_login_challenge(browser, logger):
+                return True
             logger.warning(
                 "Login A/B test failed! Could not find the login form or a "
                 "'Log in' button."
@@ -1211,6 +1251,8 @@ def login_user(
         password_filled = fill_login_field(browser, input_password_XP, password, logger)
 
     if not username_filled or not password_filled:
+        if _record_login_challenge(browser, logger):
+            return True
         logger.warning("- Could not fill the login form")
         return False
 
@@ -1254,6 +1296,11 @@ def login_user(
     # Wait until Instagram actually answers the login request before
     # deciding whether it succeeded.
     wait_for_login_outcome(browser, logger)
+
+    # A challenge/suspension page can also contain words that look like a
+    # login error ("suspended"), so check for the challenge first.
+    if _record_login_challenge(browser, logger):
+        return True
 
     # A visible error is a definitive failure and should be reported before
     # waiting for popups that only appear after a successful login.
@@ -1382,6 +1429,9 @@ def login_user(
             # Next time, cookie will be created for the session so we are safe
             logger.warning("- Browser cookie list could not be saved to your local...")
 
+        return True
+
+    if _record_login_challenge(browser, logger):
         return True
 
     logger.warning(

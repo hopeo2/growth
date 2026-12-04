@@ -63,6 +63,46 @@ def _clean_text(value: Any, limit: int) -> str | None:
     return cleaned[:limit]
 
 
+def _challenge_pending() -> str | None:
+    """Return the runtime security check recorded by InstaPy, if any."""
+    try:
+        from instapy.challenge_util import pending_challenge  # type: ignore
+
+        return pending_challenge()
+    except Exception:  # noqa: BLE001 - challenge tracking is best-effort
+        return None
+
+
+def _consume_challenge() -> str | None:
+    """Return and clear the runtime security check recorded by InstaPy."""
+    try:
+        from instapy.challenge_util import consume_challenge  # type: ignore
+
+        return consume_challenge()
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _clear_challenge() -> None:
+    """Forget a challenge recorded during login before growth starts."""
+    try:
+        from instapy.challenge_util import clear_challenge  # type: ignore
+
+        clear_challenge()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _note_challenge(browser: Any) -> None:
+    """Record a challenge on a page the runner opened directly."""
+    try:
+        from instapy.challenge_util import note_challenge  # type: ignore
+
+        note_challenge(browser)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _per_run_limit(daily_cap: int, runs_per_day: int, fallback: int) -> int:
     if daily_cap <= 0:
         return 0
@@ -365,6 +405,11 @@ class JobRunner:
 
         InstaPy, Settings, login_util = _load_instapy(self._config)
 
+        # A worker process can run several jobs. Start each one with a clean
+        # challenge flag so a check seen on a previous account cannot make the
+        # next job stop or get parked.
+        _clear_challenge()
+
         # InstaPy's browser check probes several external IP services with the
         # full page-load timeout before the login even starts. That alone can
         # add minutes to a login, and the information is not needed by the
@@ -423,7 +468,20 @@ class JobRunner:
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Progress update failed: %s", exc)
 
+        # `web_address_navigator` records a security check without raising.
+        # Make InstaPy's own loops stop as soon as the check is logged instead
+        # of iterating over the rest of the target list.
+        session_holder: dict[str, Any] = {"instapy": None}
+
         def on_log(message: str) -> None:
+            if _challenge_pending():
+                session = session_holder.get("instapy")
+                if session is not None:
+                    try:
+                        session.aborting = True
+                    except Exception:  # noqa: BLE001
+                        pass
+
             lowered = message.lower()
             for marker, percent in LOG_PROGRESS:
                 if marker.lower() in lowered:
@@ -490,6 +548,7 @@ class JobRunner:
                 page_delay=self._config.page_delay,
                 **proxy,
             )
+            session_holder["instapy"] = instapy
             progress(12)
 
             # Apply the fast navigation settings to the actual driver too, so
@@ -561,11 +620,20 @@ class JobRunner:
                 raise JobCanceled("Job canceled by the user")
 
             challenge = login_util.consume_login_challenge()
+            # A page opened during login can also be a suspension redirect.
+            # Treat that the same way instead of calling the login "failed".
+            if not challenge:
+                challenge = _consume_challenge()
             if challenge:
-                self._defer_security_check(job["id"], username, challenge, sink)
+                self._defer_security_check(
+                    job["id"], username, challenge, sink
+                )
                 raise JobDeferred(
                     f"Instagram showed a {challenge} check for @{username}"
                 )
+
+            # The login succeeded, so start growth with a clean runtime flag.
+            _clear_challenge()
 
             if getattr(instapy, "aborting", False):
                 raise RuntimeError(
@@ -577,6 +645,15 @@ class JobRunner:
             # section and never fails the job.
             profile_info = self._fetch_profile_info(instapy, username)
             progress(60)
+
+            challenge = _consume_challenge()
+            if challenge:
+                self._defer_security_check(
+                    job["id"], username, challenge, sink
+                )
+                raise JobDeferred(
+                    f"Instagram showed a {challenge} check for @{username}"
+                )
 
             if job_type == "growth_run":
                 mode = (payload.get("settings") or {}).get("mode")
@@ -603,6 +680,18 @@ class JobRunner:
                 # refresh the follower counts.
                 sink.add("login", message=f"Logged in as @{username}")
                 report = self._build_report(instapy, sink, {})
+
+            # Instagram can interrupt the session mid-run with a security
+            # check. Park the job for human action instead of reporting a
+            # "successful" run that skipped every target.
+            challenge = _consume_challenge()
+            if challenge:
+                self._defer_security_check(
+                    job["id"], username, challenge, sink
+                )
+                raise JobDeferred(
+                    f"Instagram showed a {challenge} check for @{username}"
+                )
 
             # A canceled run may have stopped part-way through; never report
             # it as a success.
@@ -646,6 +735,12 @@ class JobRunner:
                 f"Instagram is asking for a reCAPTCHA for @{username}, which a "
                 "headless worker cannot solve. Add a residential proxy on the "
                 "account and run the check again."
+            )
+        elif reason == "suspended":
+            message = (
+                f"Instagram is showing a suspension or 'Confirm you're human' "
+                f"page for @{username}. Open Instagram, complete the check, "
+                "then run the account again."
             )
         else:
             message = (
@@ -831,6 +926,15 @@ class JobRunner:
 
         try:
             for index, (name, action) in enumerate(phases):
+                if _challenge_pending():
+                    sink.add(
+                        "warning",
+                        message=(
+                            "Instagram is showing a security check; stopping "
+                            "the run."
+                        ),
+                    )
+                    break
                 if (should_stop is not None and should_stop()) or getattr(
                     instapy, "aborting", False
                 ):
@@ -1282,6 +1386,8 @@ class JobRunner:
             growth_state["total_phases"] = max(1, total_steps)
 
         def stopped() -> bool:
+            if _challenge_pending():
+                return True
             if should_stop is not None and should_stop():
                 return True
             return bool(getattr(instapy, "aborting", False))
@@ -2751,6 +2857,8 @@ class JobRunner:
         except Exception as exc:  # noqa: BLE001
             logger.info("Could not open the profile page for @%s: %s", username, exc)
             return {}
+
+        _note_challenge(browser)
 
         try:
             source = browser.page_source or ""

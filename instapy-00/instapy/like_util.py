@@ -14,6 +14,7 @@ from selenium.common.exceptions import (
 from selenium.webdriver.common.by import By
 
 # import InstaPy modules
+from .challenge_util import note_challenge, pending_challenge
 from .comment_util import open_comment_section
 from .constants import (
     MEDIA_ALL_TYPES,
@@ -328,6 +329,13 @@ def get_links_for_tag(browser, tag, amount, skip_top_posts, randomize, media, lo
     tag_link = "https://www.instagram.com/explore/tags/{}".format(tag)
     web_address_navigator(browser, tag_link)
 
+    if note_challenge(browser):
+        logger.warning(
+            "Instagram is showing a security check; skipping hashtag #{} "
+            "and stopping hashtag activity.".format(tag)
+        )
+        return []
+
     # Newer Instagram redirects hashtag pages to its keyword search page.
     # That layout has a single grid and no separate "Top posts" section.
     on_search_page = "/explore/search/keyword/" in browser.current_url
@@ -525,11 +533,31 @@ def get_links_for_username(
         browser, "profile", username, person, None, logger, logfolder
     )
 
+    if pending_challenge():
+        logger.warning(
+            "Instagram is showing a security check; cannot read the profile "
+            "of '{}'.".format(person)
+        )
+        return False
+
     # Check URL of the webpage, if it already is user's profile page,
     # then do not navigate to it again
     web_address_navigator(browser, user_link)
 
+    if note_challenge(browser):
+        logger.warning(
+            "Instagram is showing a security check; cannot read the profile "
+            "of '{}'.".format(person)
+        )
+        return False
+
     if not is_page_available(browser, logger):
+        if pending_challenge():
+            logger.warning(
+                "Instagram is showing a security check; cannot read the "
+                "profile of '{}'.".format(person)
+            )
+            return False
         logger.error(
             "Instagram error: The link you followed may be broken, or the "
             "page may have been removed..."

@@ -44,6 +44,7 @@ try:
 except ImportError:  # pragma: no cover - urllib3 ships with Selenium
     _Urllib3HTTPError = OSError
 
+from .challenge_util import note_challenge, pending_challenge
 from .database_engine import get_database
 from .event import Event
 from .quota_supervisor import quota_supervisor
@@ -1338,6 +1339,10 @@ def web_address_navigator(browser, link, logger=None):
                 # update server calls
                 update_activity(browser, state=None)
                 sleep(2)
+                # Instagram may redirect any page to a security check or a
+                # suspension notice. Remember it so the caller can stop the
+                # run instead of treating the empty page as "no posts".
+                note_challenge(browser, check_text=False)
                 break
 
             except (
@@ -1369,9 +1374,12 @@ def web_address_navigator(browser, link, logger=None):
                         logger.warning(message)
                     else:
                         print(message)
+                    note_challenge(browser, check_text=False)
                     return
 
                 sleep(2)
+
+    note_challenge(browser, check_text=False)
 
 
 @contextmanager
@@ -2032,6 +2040,15 @@ def is_page_available(browser, logger):
         body_text = browser.find_element(By.TAG_NAME, "body").text or ""
     except (NoSuchElementException, WebDriverException):
         body_text = ""
+
+    challenge = note_challenge(browser)
+    if challenge:
+        logger.warning(
+            "Instagram is showing a security check ({}); the page cannot be "
+            "read. Open Instagram and complete the check, then run "
+            "again.".format(challenge)
+        )
+        return False
 
     unavailable_messages = (
         "Sorry, this page isn't available",
