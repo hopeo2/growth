@@ -114,6 +114,11 @@ type FormState = {
 	hashtagDirectCommentsTaskEnabled: boolean;
 	directCommentAccounts: number;
 	directCommentPostsPerRun: number;
+	hashtagReplyFollowersTaskEnabled: boolean;
+	replyFollowersAccounts: number;
+	replyFollowersPostsPerAccount: number;
+	replyFollowersPerRun: number;
+	followerReplyTemplate: string;
 	postsPerHashtag: number;
 	candidatesPerHashtag: number;
 	includeTopPosts: boolean;
@@ -287,6 +292,11 @@ function buildForm(settings: GrowthSettings): FormState {
 		hashtagDirectCommentsTaskEnabled: settings.hashtagDirectCommentsTaskEnabled,
 		directCommentAccounts: settings.directCommentAccounts,
 		directCommentPostsPerRun: settings.directCommentPostsPerRun,
+		hashtagReplyFollowersTaskEnabled: settings.hashtagReplyFollowersTaskEnabled,
+		replyFollowersAccounts: settings.replyFollowersAccounts,
+		replyFollowersPostsPerAccount: settings.replyFollowersPostsPerAccount,
+		replyFollowersPerRun: settings.replyFollowersPerRun,
+		followerReplyTemplate: settings.followerReplyTemplate,
 		postsPerHashtag: settings.postsPerHashtag,
 		candidatesPerHashtag: settings.candidatesPerHashtag,
 		includeTopPosts: settings.includeTopPosts,
@@ -544,6 +554,12 @@ function SettingsForm({
 						form.hashtagDirectCommentsTaskEnabled,
 					directCommentAccounts: form.directCommentAccounts,
 					directCommentPostsPerRun: form.directCommentPostsPerRun,
+					hashtagReplyFollowersTaskEnabled:
+						form.hashtagReplyFollowersTaskEnabled,
+					replyFollowersAccounts: form.replyFollowersAccounts,
+					replyFollowersPostsPerAccount: form.replyFollowersPostsPerAccount,
+					replyFollowersPerRun: form.replyFollowersPerRun,
+					followerReplyTemplate: form.followerReplyTemplate,
 					postsPerHashtag: form.postsPerHashtag,
 					candidatesPerHashtag: form.candidatesPerHashtag,
 					includeTopPosts: form.includeTopPosts,
@@ -874,6 +890,18 @@ function SettingsForm({
 											})
 										}
 									/>
+									<Checkbox
+										label={t({
+											fa: "کار پاسخ به پست دنبال‌کنندگان",
+											en: "Reply to followers' posts task",
+										})}
+										checked={form.hashtagReplyFollowersTaskEnabled}
+										onChange={(event) =>
+											patch({
+												hashtagReplyFollowersTaskEnabled: event.target.checked,
+											})
+										}
+									/>
 								</Box>
 							) : (
 								<Box
@@ -1196,6 +1224,38 @@ function SettingsForm({
 											patch({ directCommentPostsPerRun: value })
 										}
 									/>
+									<NumberField
+										label={t({
+											fa: "دنبال‌کننده برای پاسخ در هر اجرا",
+											en: "Followers to reply to per run",
+										})}
+										value={form.replyFollowersAccounts}
+										max={20}
+										onChange={(value) =>
+											patch({ replyFollowersAccounts: value })
+										}
+									/>
+									<NumberField
+										label={t({
+											fa: "پست‌های هر دنبال‌کننده",
+											en: "Posts per follower",
+										})}
+										value={form.replyFollowersPostsPerAccount}
+										min={0}
+										max={5}
+										onChange={(value) =>
+											patch({ replyFollowersPostsPerAccount: value })
+										}
+									/>
+									<NumberField
+										label={t({
+											fa: "حداکثر پاسخ در هر اجرا",
+											en: "Follower replies per run",
+										})}
+										value={form.replyFollowersPerRun}
+										max={20}
+										onChange={(value) => patch({ replyFollowersPerRun: value })}
+									/>
 									<Box sx={{ gridColumn: { sm: "span 2", lg: "span 3" } }}>
 										<Field
 											label={t({
@@ -1339,6 +1399,24 @@ function SettingsForm({
 									<Textarea
 										value={form.replies}
 										onChange={(event) => patch({ replies: event.target.value })}
+									/>
+								</Field>
+								<Field
+									label={t({
+										fa: "متن پاسخ به پست دنبال‌کنندگان",
+										en: "Follower reply template",
+									})}
+									hint={t({
+										fa: "هر خط یک پاسخ؛ {username} با نام دنبال‌کننده جایگزین می‌شود. برای هر پست فقط یک پاسخ ارسال می‌شود.",
+										en: "One reply per line; {username} becomes the follower's name. Each post gets one reply.",
+									})}
+								>
+									<Textarea
+										value={form.followerReplyTemplate}
+										onChange={(event) =>
+											patch({ followerReplyTemplate: event.target.value })
+										}
+										dir="auto"
 									/>
 								</Field>
 							</Stack>

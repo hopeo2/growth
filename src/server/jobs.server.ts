@@ -60,6 +60,11 @@ export interface GrowthPayload {
 		hashtagDirectCommentsTaskEnabled: boolean;
 		directCommentAccounts: number;
 		directCommentPostsPerRun: number;
+		hashtagReplyFollowersTaskEnabled: boolean;
+		replyFollowersAccounts: number;
+		replyFollowersPostsPerAccount: number;
+		replyFollowersPerRun: number;
+		followerReplyTemplate: string;
 		postsPerHashtag: number;
 		candidatesPerHashtag: number;
 		includeTopPosts: boolean;
@@ -170,6 +175,12 @@ export async function buildGrowthPayload(
 				settings.hashtagDirectCommentsTaskEnabled,
 			directCommentAccounts: settings.directCommentAccounts,
 			directCommentPostsPerRun: settings.directCommentPostsPerRun,
+			hashtagReplyFollowersTaskEnabled:
+				settings.hashtagReplyFollowersTaskEnabled,
+			replyFollowersAccounts: settings.replyFollowersAccounts,
+			replyFollowersPostsPerAccount: settings.replyFollowersPostsPerAccount,
+			replyFollowersPerRun: settings.replyFollowersPerRun,
+			followerReplyTemplate: settings.followerReplyTemplate,
 			postsPerHashtag: settings.postsPerHashtag,
 			candidatesPerHashtag: settings.candidatesPerHashtag,
 			includeTopPosts: settings.includeTopPosts,

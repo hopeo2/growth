@@ -78,6 +78,13 @@
       "when": 1796350940658,
       "tag": "0010_breezy_paper_doll",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796441369830,
+      "tag": "0011_skinny_psylocke",
+      "breakpoints": true
     }
   ]
 }

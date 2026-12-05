@@ -305,6 +305,31 @@ export const growthSettings = pgTable(
 		directCommentPostsPerRun: integer("direct_comment_posts_per_run")
 			.notNull()
 			.default(4),
+		/**
+		 * Reply to recent posts of people who follow this account. Unlike the
+		 * direct-comment task (which targets configured/followed accounts),
+		 * this engages the audience that already opted in by following.
+		 */
+		hashtagReplyFollowersTaskEnabled: boolean(
+			"hashtag_reply_followers_task_enabled",
+		)
+			.notNull()
+			.default(true),
+		replyFollowersAccounts: integer("reply_followers_accounts")
+			.notNull()
+			.default(3),
+		replyFollowersPostsPerAccount: integer("reply_followers_posts_per_account")
+			.notNull()
+			.default(1),
+		replyFollowersPerRun: integer("reply_followers_per_run")
+			.notNull()
+			.default(3),
+		/** One reply template per line; `{username}` becomes the follower. */
+		followerReplyTemplate: text("follower_reply_template")
+			.notNull()
+			.default(
+				"@{username} چه پست قشنگی ❤️\n@{username} عالی بود 👌\n@{username} دمت گرم 🙌",
+			),
 
 		/**
 		 * Hashtag engagement pacing. These mirror the script's command-line

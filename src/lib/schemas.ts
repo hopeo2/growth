@@ -109,6 +109,11 @@ export const growthSettingsSchema = z.object({
 	hashtagDirectCommentsTaskEnabled: z.boolean(),
 	directCommentAccounts: z.number().int().min(0).max(20),
 	directCommentPostsPerRun: z.number().int().min(0).max(50),
+	hashtagReplyFollowersTaskEnabled: z.boolean(),
+	replyFollowersAccounts: z.number().int().min(0).max(20),
+	replyFollowersPostsPerAccount: z.number().int().min(0).max(5),
+	replyFollowersPerRun: z.number().int().min(0).max(20),
+	followerReplyTemplate: z.string().min(1).max(1000),
 
 	postsPerHashtag: z.number().int().min(1).max(10),
 	candidatesPerHashtag: z.number().int().min(1).max(50),

@@ -1358,6 +1358,9 @@ class JobRunner:
         run_direct_comments = bool(
             settings.get("hashtagDirectCommentsTaskEnabled", True)
         )
+        run_reply_followers = bool(
+            settings.get("hashtagReplyFollowersTaskEnabled", True)
+        )
 
         posts_per_hashtag = max(
             1, min(10, _setting_int(settings, "postsPerHashtag", 2))
@@ -1447,6 +1450,26 @@ class JobRunner:
         direct_comment_posts_per_run = max(
             0, min(50, _setting_int(settings, "directCommentPostsPerRun", 4))
         )
+        reply_followers_accounts = max(
+            0, min(20, _setting_int(settings, "replyFollowersAccounts", 3))
+        )
+        reply_followers_posts_per_account = max(
+            0,
+            min(
+                5,
+                _setting_int(settings, "replyFollowersPostsPerAccount", 1),
+            ),
+        )
+        reply_followers_per_run = max(
+            0, min(20, _setting_int(settings, "replyFollowersPerRun", 3))
+        )
+        follower_reply_template = str(
+            settings.get("followerReplyTemplate")
+            or "@{username} چه پست قشنگی ❤️"
+        )
+        follower_replies = _collect_lines([follower_reply_template])
+        if not follower_replies:
+            follower_replies = ["@{username} چه پست قشنگی ❤️"]
         max_run_minutes = max(1, _setting_int(settings, "maxRunMinutes", 60))
         chunk_size = max(1, _setting_int(settings, "chunkSize", 4))
         chunk_pause_min = max(0, _setting_int(settings, "chunkPauseMin", 2))
@@ -1546,6 +1569,13 @@ class JobRunner:
             tasks.append("dm_target_commenters")
         if run_follow_back and follow_back_amount > 0:
             tasks.append("follow_back")
+        if (
+            run_reply_followers
+            and reply_followers_accounts > 0
+            and reply_followers_posts_per_account > 0
+            and reply_followers_per_run > 0
+        ):
+            tasks.append("reply_followers")
         if (
             run_engage_users
             and engage_users_accounts > 0
@@ -1682,6 +1712,14 @@ class JobRunner:
             + (1 if run_follow_back and follow_back_amount > 0 else 0)
             + (
                 1
+                if run_reply_followers
+                and reply_followers_accounts > 0
+                and reply_followers_posts_per_account > 0
+                and reply_followers_per_run > 0
+                else 0
+            )
+            + (
+                1
                 if run_engage_users
                 and engage_users_accounts > 0
                 and engage_users_posts > 0
@@ -1801,6 +1839,33 @@ class JobRunner:
             random.shuffle(candidates)
             return candidates
 
+        followers_cache: list[str] | None = None
+
+        def recent_followers(limit: int) -> list[str]:
+            """Load the account's followers once per run and reuse the list."""
+            nonlocal followers_cache
+            if followers_cache is None:
+                try:
+                    followers_cache = (
+                        instapy.grab_followers(
+                            username=username,
+                            amount=max(50, limit),
+                            live_match=True,
+                            store_locally=True,
+                        )
+                        or []
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    sink.add(
+                        "error",
+                        message=f"Could not load recent followers: {exc}",
+                    )
+                    logger.exception(
+                        "Hashtag engagement could not load recent followers"
+                    )
+                    followers_cache = []
+            return list(followers_cache)
+
         # Cheap, high-value phases run before the open-ended hashtag loop so
         # they always get a share of the action budget. Follower-growth
         # phases come first, then stories/recent posts/comment likes, then
@@ -1809,12 +1874,13 @@ class JobRunner:
         follow_commenters_deadline = phase_deadline(0.28)
         dm_commenters_deadline = phase_deadline(0.50)
         follow_back_deadline = phase_deadline(0.55)
-        stories_deadline = phase_deadline(0.62)
-        recent_deadline = phase_deadline(0.69)
-        comments_deadline = phase_deadline(0.74)
-        engage_users_deadline = phase_deadline(0.80)
-        follow_by_tags_deadline = phase_deadline(0.86)
-        direct_comments_deadline = phase_deadline(0.92)
+        reply_followers_deadline = phase_deadline(0.58)
+        stories_deadline = phase_deadline(0.64)
+        recent_deadline = phase_deadline(0.70)
+        comments_deadline = phase_deadline(0.75)
+        engage_users_deadline = phase_deadline(0.81)
+        follow_by_tags_deadline = phase_deadline(0.87)
+        direct_comments_deadline = phase_deadline(0.93)
         hashtag_deadline = phase_deadline(1.0)
 
         try:
@@ -2371,15 +2437,7 @@ class JobRunner:
                     instapy.set_do_like(enabled=False)
                     instapy.set_do_story(enabled=False)
                     try:
-                        followers = (
-                            instapy.grab_followers(
-                                username=username,
-                                amount=max(50, amount * 5),
-                                live_match=True,
-                                store_locally=True,
-                            )
-                            or []
-                        )
+                        followers = recent_followers(max(50, amount * 5))
                         following = (
                             instapy.grab_following(
                                 username=username,
@@ -2425,7 +2483,127 @@ class JobRunner:
                         restore_default_actions()
                 advance()
 
-            # 6) Watch stories of followed accounts.
+            # 6) Reply to recent followers' posts. This targets the audience
+            # that already follows the account, so a reply is likely to be
+            # seen and to start a real conversation.
+            if (
+                run_reply_followers
+                and reply_followers_accounts > 0
+                and reply_followers_posts_per_account > 0
+                and reply_followers_per_run > 0
+            ):
+                allowance = remaining_allowance()
+                amount = min(reply_followers_per_run, allowance["comments"])
+                if (
+                    stopped()
+                    or time_is_up()
+                    or phase_is_over(reply_followers_deadline)
+                ):
+                    sink.add("info", message="Skipping follower replies.")
+                elif amount <= 0:
+                    sink.add(
+                        "info",
+                        message=(
+                            "Daily comment cap reached; skipping follower "
+                            "replies."
+                        ),
+                    )
+                else:
+                    candidates = [
+                        person
+                        for person in recent_followers(
+                            reply_followers_accounts * 10
+                        )
+                        if person and person != username
+                    ]
+                    random.shuffle(candidates)
+                    sample = candidates[: min(reply_followers_accounts, amount)]
+                    if not sample:
+                        sink.add(
+                            "info",
+                            message=(
+                                "No recent followers available for replies."
+                            ),
+                        )
+                    else:
+                        sink.add(
+                            "info",
+                            message=(
+                                f"Replying to recent posts of up to "
+                                f"{len(sample)} follower(s)."
+                            ),
+                        )
+                        commented_before_phase = (
+                            _as_int(getattr(instapy, "commented", 0)) or 0
+                        )
+                        instapy.set_do_follow(enabled=False)
+                        instapy.set_do_comment(enabled=True, percentage=100)
+                        instapy.set_do_like(enabled=False)
+                        instapy.set_do_story(enabled=False)
+                        instapy.set_comments(follower_replies)
+                        try:
+                            for follower in sample:
+                                used = (
+                                    (
+                                        _as_int(
+                                            getattr(instapy, "commented", 0)
+                                        )
+                                        or 0
+                                    )
+                                    - commented_before_phase
+                                )
+                                remaining_budget = amount - used
+                                if (
+                                    stopped()
+                                    or time_is_up()
+                                    or phase_is_over(reply_followers_deadline)
+                                    or remaining_budget <= 0
+                                ):
+                                    break
+                                try:
+                                    instapy.comment_by_users(
+                                        [follower],
+                                        amount=min(
+                                            reply_followers_posts_per_account,
+                                            remaining_budget,
+                                        ),
+                                        randomize=True,
+                                    )
+                                except Exception as exc:  # noqa: BLE001
+                                    sink.add(
+                                        "error",
+                                        message=(
+                                            "Replying to the recent post of "
+                                            f"@{follower} failed: {exc}"
+                                        ),
+                                    )
+                                    logger.exception(
+                                        "Hashtag engagement follower reply "
+                                        "failed for %s",
+                                        follower,
+                                    )
+                        finally:
+                            restore_default_actions()
+                            # Always restore the normal comment list so the
+                            # follower template cannot leak into later phases.
+                            instapy.set_comments(comments)
+                        replied = (
+                            (
+                                _as_int(getattr(instapy, "commented", 0))
+                                or 0
+                            )
+                            - commented_before_phase
+                        )
+                        sink.add(
+                            "info",
+                            message=(
+                                f"Replied to {max(0, replied)} follower "
+                                "post(s)."
+                            ),
+                        )
+                advance()
+
+            # 7) Watch stories of followed accounts.
             if run_stories and story_accounts > 0:
                 if stopped() or time_is_up() or phase_is_over(stories_deadline):
                     sink.add("info", message="Skipping stories.")
@@ -2976,7 +3154,11 @@ class JobRunner:
                 for index, tag in enumerate(hashtags, 1):
                     if stopped():
                         break
-                    if time_is_up() or phase_is_over(hashtag_deadline):
+                    if (
+                        time_is_up()
+                        or phase_is_over(hashtag_deadline)
+                        or (hashtag_deadline - time.monotonic()) < 180
+                    ):
                         sink.add(
                             "info",
                             message="Run time budget reached. Stopping hashtags.",
