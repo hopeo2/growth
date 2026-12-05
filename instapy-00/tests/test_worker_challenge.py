@@ -382,3 +382,35 @@ def test_visible_verification_is_only_used_for_login_checks(monkeypatch):
 
     config = SimpleNamespace(headless=False, verify_visible=False)
     assert runner_module._should_use_visible_verification(config, "growth_run")
+
+
+def test_images_stay_enabled_for_login_checks():
+    # The "Confirm you're human" captcha is an image; disabling images would
+    # leave the visible page and the dashboard screenshot blank.
+    assert not runner_module._should_disable_images("login_check", False)
+    assert not runner_module._should_disable_images("login_check", True)
+    assert not runner_module._should_disable_images("account_sync", False)
+    assert runner_module._should_disable_images("growth_run", False)
+    assert not runner_module._should_disable_images("growth_run", True)
+
+
+def test_challenge_image_wait_returns_when_images_are_ready(monkeypatch):
+    monkeypatch.setattr(runner_module.time, "sleep", lambda _seconds: None)
+
+    class _Images:
+        def __init__(self):
+            self.calls = 0
+
+        def execute_script(self, _script):
+            self.calls += 1
+            return self.calls >= 2
+
+    browser = _Images()
+    runner_module._wait_for_challenge_images(browser, timeout=1)
+    assert browser.calls == 2
+
+
+def test_challenge_image_wait_ignores_browsers_without_script_support():
+    # Screenshot capture is best-effort; a fake or closing driver must not
+    # raise or block the parked job.
+    runner_module._wait_for_challenge_images(object(), timeout=1)

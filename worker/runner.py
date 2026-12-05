@@ -140,8 +140,45 @@ def _challenge_page_url(browser: Any) -> str | None:
     return url[:1000] or None
 
 
-def _challenge_screenshot(browser: Any) -> str | None:
+def _should_disable_images(job_type: str, use_visible_verification: bool) -> bool:
+    """Return True when image loading can be skipped for this job.
+
+    Login checks and other non-growth jobs keep images enabled because
+    Instagram's "Confirm you're human" page draws its captcha as an image;
+    disabling images leaves the page blank and impossible to solve. Growth
+    runs stay image-free unless they run visibly.
+    """
+    return job_type == "growth_run" and not use_visible_verification
+
+
+def _wait_for_challenge_images(browser: Any, timeout: float = 6.0) -> None:
+    """Wait briefly for the challenge page to finish loading its images.
+
+    Instagram renders the "Confirm you're human" captcha after its scripts
+    run, so a screenshot taken the moment the URL changes can be blank even
+    though the page itself is fine. Waiting for the images keeps the stored
+    screenshot useful for the dashboard.
+    """
+    deadline = time.monotonic() + max(0.0, timeout)
+    while time.monotonic() < deadline:
+        try:
+            ready = browser.execute_script(
+                "return Array.from(document.images).every(function (img) {"
+                " return img.complete && img.naturalWidth > 0; });"
+            )
+        except Exception:  # noqa: BLE001 - the driver may be mid-navigation
+            return
+        if ready:
+            return
+        time.sleep(0.25)
+
+
+def _challenge_screenshot(
+    browser: Any, wait_for_images: bool = True
+) -> str | None:
     """Capture a downscaled JPEG data URL of the page Instagram is showing."""
+    if wait_for_images:
+        _wait_for_challenge_images(browser)
     try:
         raw = browser.get_screenshot_as_png()
     except Exception:  # noqa: BLE001 - screenshots are best-effort
@@ -616,6 +653,12 @@ class JobRunner:
         use_visible_verification = _should_use_visible_verification(
             self._config, job_type
         )
+        # Captcha pages render their image only when images are enabled. Keep
+        # the screenshot wait in sync so image-free growth runs do not sit
+        # waiting for images that will never load.
+        self._challenge_images_enabled = not _should_disable_images(
+            job_type, use_visible_verification
+        )
         if (
             self._config.verify_visible
             and self._config.headless
@@ -635,10 +678,14 @@ class JobRunner:
                 ),
                 show_logs=False,
                 log_handler=handler,
-                # Skip the external IP probe and image downloads: both make
-                # logins dramatically slower without helping the worker.
+                # Skip the external IP probe. Keep images enabled for login
+                # checks: Instagram's "Confirm you're human" page renders its
+                # captcha as an image, and disabling images leaves the page
+                # blank and unsolvable. Growth runs stay image-free for speed.
                 want_check_browser=False,
-                disable_image_load=True,
+                disable_image_load=_should_disable_images(
+                    job_type, use_visible_verification
+                ),
                 page_delay=self._config.page_delay,
                 **proxy,
             )
@@ -1005,7 +1052,16 @@ class JobRunner:
 
         sink.add("warning", message=message)
         sink.flush()
-        screenshot = _challenge_screenshot(browser) if browser is not None else None
+        screenshot = (
+            _challenge_screenshot(
+                browser,
+                wait_for_images=getattr(
+                    self, "_challenge_images_enabled", True
+                ),
+            )
+            if browser is not None
+            else None
+        )
         page_url = _challenge_page_url(browser) if browser is not None else None
         self._api.security_check(
             job_id,
