@@ -106,11 +106,14 @@ Both modes share login, verification-code handling, cancellation and the
    With `WORKER_VERIFY_VISIBLE=true`, login checks run in a visible Firefox
    window on the worker machine. Complete the check in that window: it is the
    worker's real session for the right Instagram account, and the worker
-   continues automatically once the page is usable again. The window is only
-   kept open for `WORKER_VERIFY_TIMEOUT_SECONDS`; after that the job is parked
-   in `security_check` with a screenshot for the dashboard. Growth runs stay
-   headless and park if they hit a check, so retry from the dashboard starts a
-   visible login check.
+   continues automatically once the page is usable again. The dashboard shows
+   an “Instagram verification in progress” card with a spinner while the
+   window is waiting.
+
+   When a headless growth run hits a check, the app automatically queues a
+   visible login check for the same account, so no manual retry is needed. The
+   window is only kept open for `WORKER_VERIFY_TIMEOUT_SECONDS`; after that the
+   job is parked in `security_check` with a screenshot for the dashboard.
 
 ## Proxies (required in some countries)
 

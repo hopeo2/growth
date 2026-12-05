@@ -1,4 +1,4 @@
-import { and, eq, ne, sql } from "drizzle-orm";
+import { and, eq, inArray, ne, sql } from "drizzle-orm";
 
 import {
 	accountStatsDaily,
@@ -6,6 +6,7 @@ import {
 	instagramAccounts,
 	type Job,
 	type JsonObject,
+	jobChallenges,
 	jobs,
 	type Transaction,
 } from "@/db";
@@ -167,6 +168,42 @@ export async function applyJobSuccess(
 
 	if (!applied) return;
 
+	// The worker may have stored an in-progress challenge while it waited in
+	// the visible browser; the job is done, so the marker must not linger.
+	await db.delete(jobChallenges).where(eq(jobChallenges.jobId, job.id));
+
+	// A successful login check proves the account's human check is resolved.
+	// Release any older parked run for the same account so its stale card does
+	// not keep asking for a check that is already done.
+	if (job.type === "login_check") {
+		const parked = await db
+			.update(jobs)
+			.set({
+				status: "canceled",
+				error: null,
+				verificationCode: null,
+				verificationRequestedAt: null,
+				finishedAt: new Date(),
+				updatedAt: new Date(),
+			})
+			.where(
+				and(
+					eq(jobs.accountId, job.accountId),
+					eq(jobs.status, "security_check"),
+					ne(jobs.id, job.id),
+				),
+			)
+			.returning({ id: jobs.id });
+		if (parked.length > 0) {
+			await db.delete(jobChallenges).where(
+				inArray(
+					jobChallenges.jobId,
+					parked.map((row) => row.id),
+				),
+			);
+		}
+	}
+
 	await logActivity({
 		userId: job.userId,
 		accountId: job.accountId,
@@ -204,6 +241,7 @@ export async function applyJobFailure(
 			.where(and(eq(jobs.id, job.id), ne(jobs.status, "canceled")))
 			.returning({ id: jobs.id });
 		if (retried.length === 0) return "failed";
+		await db.delete(jobChallenges).where(eq(jobChallenges.jobId, job.id));
 		await logActivity({
 			userId: job.userId,
 			accountId: job.accountId,
@@ -247,6 +285,8 @@ export async function applyJobFailure(
 	});
 
 	if (!applied) return "failed";
+
+	await db.delete(jobChallenges).where(eq(jobChallenges.jobId, job.id));
 
 	await logActivity({
 		userId: job.userId,

@@ -9,6 +9,7 @@ import {
 	jobChallenges,
 	jobs,
 } from "@/db";
+import { serverEnv } from "@/lib/env.server";
 import { ensureGrowthSettings } from "./settings.server";
 import { resolveActiveTargets } from "./targets.server";
 
@@ -314,6 +315,15 @@ export interface AccountJobsPage {
 	pageSize: number;
 	/** Every active job for the account, independent of the shown page. */
 	activeJobs: Job[];
+	/**
+	 * A human check the worker is waiting on right now. Present while the
+	 * visible browser window is open, before the job is parked.
+	 */
+	activeChallenge: {
+		jobId: string;
+		reason: string;
+		message: string | null;
+	} | null;
 }
 
 export async function listJobsForAccount(
@@ -352,7 +362,33 @@ export async function listJobsForAccount(
 			.limit(20),
 	]);
 
-	return { jobs: rows, total, page, pageSize, activeJobs };
+	// A running job with a challenge row means the worker is waiting for the
+	// user to finish the check in the visible browser. Parked jobs use the
+	// same table, but the UI shows their full card instead.
+	const runningJobIds = activeJobs
+		.filter((job) => job.status === "running")
+		.map((job) => job.id);
+	const challengeRows =
+		runningJobIds.length === 0
+			? []
+			: await db
+					.select({
+						jobId: jobChallenges.jobId,
+						reason: jobChallenges.reason,
+						message: jobChallenges.message,
+					})
+					.from(jobChallenges)
+					.where(inArray(jobChallenges.jobId, runningJobIds))
+					.limit(1);
+
+	return {
+		jobs: rows,
+		total,
+		page,
+		pageSize,
+		activeJobs,
+		activeChallenge: challengeRows[0] ?? null,
+	};
 }
 
 export async function cancelJob(userId: string, jobId: string): Promise<void> {
@@ -804,10 +840,105 @@ export async function requestJobVerification(jobId: string): Promise<void> {
 /* ------------------------------------------------------------------ */
 
 /**
+ * Record that the worker is waiting for a human check in a visible browser.
+ * The job stays `running` so the dashboard can show an in-progress card
+ * instead of the parked security-check card. Returns false when the job is no
+ * longer running (for example, the user canceled it).
+ */
+export async function markJobVerificationInProgress(
+	jobId: string,
+	params: { message: string; reason?: string | null },
+): Promise<boolean> {
+	const db = getDb();
+	const rows = await db
+		.select({ status: jobs.status })
+		.from(jobs)
+		.where(eq(jobs.id, jobId))
+		.limit(1);
+	if (rows[0]?.status !== "running") return false;
+
+	const message = params.message;
+	await db
+		.insert(jobChallenges)
+		.values({
+			jobId,
+			reason: params.reason || "challenge",
+			message,
+			pageUrl: null,
+			screenshot: null,
+		})
+		.onConflictDoUpdate({
+			target: jobChallenges.jobId,
+			set: {
+				reason: params.reason || "challenge",
+				message,
+				pageUrl: null,
+				screenshot: null,
+				updatedAt: new Date(),
+			},
+		});
+
+	return true;
+}
+
+/** Clear the in-progress challenge marker once the check is gone. */
+export async function clearJobVerification(jobId: string): Promise<void> {
+	const db = getDb();
+	await db.delete(jobChallenges).where(eq(jobChallenges.jobId, jobId));
+}
+
+/**
+ * Queue a visible login check for an account whose headless run hit a human
+ * check. The worker cannot show the check from inside a headless growth run,
+ * so this hands off to a login check that opens the real browser session.
+ */
+async function queueAutomaticVerification(
+	userId: string,
+	accountId: string,
+): Promise<void> {
+	if (!serverEnv.workerVerifyVisible) return;
+
+	const db = getDb();
+	const [account] = await db
+		.select({ status: instagramAccounts.status })
+		.from(instagramAccounts)
+		.where(eq(instagramAccounts.id, accountId))
+		.limit(1);
+	if (
+		!account ||
+		(account.status !== "active" && account.status !== "verification_required")
+	) {
+		return;
+	}
+
+	// Never stack verification jobs; the existing one is already on its way.
+	const [existing] = await db
+		.select({ id: jobs.id })
+		.from(jobs)
+		.where(
+			and(
+				eq(jobs.accountId, accountId),
+				eq(jobs.type, "login_check"),
+				inArray(jobs.status, [
+					"queued",
+					"running",
+					"awaiting_code",
+					"security_check",
+				]),
+			),
+		)
+		.limit(1);
+	if (existing) return;
+
+	await enqueueJob(userId, accountId, "login_check", { priority: 10 });
+}
+
+/**
  * The worker calls this when Instagram shows a check it cannot solve (e.g. a
  * reCAPTCHA). The job is parked in `security_check` so the dashboard can
- * explain what is needed; it is not treated as a failure and is not retried
- * automatically.
+ * explain what is needed; the original job is not retried automatically. When
+ * visible verification is available, a separate login check is queued so the
+ * user can finish the check in the worker's real browser session.
  *
  * The challenge details (reason, page URL, screenshot) are stored separately
  * from the job row: job lists are polled often and should not carry an image.
@@ -823,7 +954,12 @@ export async function markJobSecurityCheck(
 ): Promise<void> {
 	const db = getDb();
 	const rows = await db
-		.select({ accountId: jobs.accountId, status: jobs.status })
+		.select({
+			accountId: jobs.accountId,
+			status: jobs.status,
+			type: jobs.type,
+			userId: jobs.userId,
+		})
 		.from(jobs)
 		.where(eq(jobs.id, jobId))
 		.limit(1);
@@ -879,6 +1015,13 @@ export async function markJobSecurityCheck(
 				inArray(instagramAccounts.status, ["active", "verification_required"]),
 			),
 		);
+
+	// A headless run cannot show the check, so hand off to a visible login
+	// check automatically. Login checks already run visibly and wait for the
+	// user, so they are not re-queued (which would loop on timeout).
+	if (job.type !== "login_check") {
+		await queueAutomaticVerification(job.userId, job.accountId);
+	}
 }
 
 /** Challenge details for one of the signed-in user's own jobs. */

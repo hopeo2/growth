@@ -35,4 +35,13 @@ export const serverEnv = {
 	get workerApiToken() {
 		return required("WORKER_API_TOKEN");
 	},
+	/**
+	 * Whether the worker can open a visible browser window to solve Instagram
+	 * human checks. When enabled, a parked headless run automatically queues a
+	 * visible login check so the user does not have to press retry.
+	 */
+	get workerVerifyVisible() {
+		const value = optional("WORKER_VERIFY_VISIBLE", "false").toLowerCase();
+		return ["1", "true", "yes", "on"].includes(value);
+	},
 };

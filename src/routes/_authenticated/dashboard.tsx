@@ -1,5 +1,6 @@
 import Avatar from "@mui/material/Avatar";
 import Box from "@mui/material/Box";
+import CircularProgress from "@mui/material/CircularProgress";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
@@ -8,6 +9,7 @@ import { useEffect } from "react";
 import { type SeriesDef, TrendChart } from "@/components/charts";
 import { InlineLoader } from "@/components/loading";
 import {
+	Alert,
 	Badge,
 	Button,
 	Card,
@@ -151,6 +153,31 @@ function DashboardPage() {
 					</Button>
 				}
 			/>
+
+			{data.verification ? (
+				<Alert tone="info">
+					<Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
+						<CircularProgress size={18} thickness={5} />
+						<Box>
+							<Typography variant="body2" sx={{ fontWeight: 600 }}>
+								{t(
+									{
+										fa: "تأیید اینستاگرام برای @{username} در جریان است",
+										en: "Instagram verification in progress for @{username}",
+									},
+									{ username: data.verification.username ?? "…" },
+								)}
+							</Typography>
+							<Typography variant="caption" color="text.secondary">
+								{t({
+									fa: "پنجره فایرفاکس روی دستگاه ورکر باز است. بررسی را همان‌جا کامل کنید؛ ورکر خودکار ادامه می‌دهد.",
+									en: "A Firefox window is open on the worker machine. Complete the check there; the worker continues automatically.",
+								})}
+							</Typography>
+						</Box>
+					</Stack>
+				</Alert>
+			) : null}
 
 			<StatGrid>
 				<StatCard

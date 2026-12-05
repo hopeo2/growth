@@ -34,6 +34,7 @@ import {
 	StatGrid,
 } from "@/components/ui";
 import { VerificationCodeForm } from "@/components/verification-code-form";
+import { VerificationProgressCard } from "@/components/verification-progress-card";
 import {
 	deleteAccountFn,
 	getAccountFn,
@@ -124,6 +125,7 @@ function AccountDetailPage() {
 
 	const jobs = jobsPage.jobs;
 	const activeJobs = jobsPage.activeJobs;
+	const activeChallenge = jobsPage.activeChallenge;
 	const totalJobPages = Math.max(
 		1,
 		Math.ceil(jobsPage.total / jobsPage.pageSize),
@@ -133,6 +135,12 @@ function AccountDetailPage() {
 	const awaitingJob = activeJobs.find((job) => job.status === "awaiting_code");
 	const securityJob = activeJobs.find((job) => job.status === "security_check");
 	const activeLoginJob = activeJobs.find((job) => job.type === "login_check");
+	// When a parked run automatically hands off to a visible login check, the
+	// in-progress card is the useful one; the old parked card would ask for a
+	// retry that is already running.
+	const autoVerifyRunning = activeJobs.some(
+		(job) => job.type === "login_check" && job.status === "running",
+	);
 	// Prefer the job that is actually executing over a newer queued one.
 	const activeJob =
 		activeJobs.find((job) => job.status === "running") ?? activeJobs[0];
@@ -336,6 +344,15 @@ function AccountDetailPage() {
 				</Card>
 			) : null}
 
+			{activeChallenge ? (
+				<VerificationProgressCard
+					jobId={activeChallenge.jobId}
+					reason={activeChallenge.reason}
+					message={activeChallenge.message}
+					username={account.username}
+				/>
+			) : null}
+
 			{error ? <Alert>{error}</Alert> : null}
 			{waitingForWorker ? (
 				<Alert tone="info">
@@ -382,7 +399,7 @@ function AccountDetailPage() {
 				/>
 			) : null}
 
-			{securityJob ? (
+			{securityJob && !autoVerifyRunning ? (
 				<SecurityCheckCard
 					accountId={account.id}
 					jobId={securityJob.id}

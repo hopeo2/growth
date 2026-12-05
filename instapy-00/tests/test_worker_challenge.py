@@ -34,11 +34,19 @@ class _Browser:
 class _Api:
     def __init__(self):
         self.calls = []
+        self.verification_calls = []
 
     def security_check(
         self, job_id, reason, message, screenshot=None, page_url=None
     ):
         self.calls.append((job_id, reason, message, screenshot, page_url))
+
+    def verification_pending(self, job_id, reason, message):
+        self.verification_calls.append(("pending", job_id, reason, message))
+        return True
+
+    def verification_cleared(self, job_id):
+        self.verification_calls.append(("cleared", job_id))
 
 
 class _Sink:
@@ -308,6 +316,8 @@ def test_visible_verification_resumes_after_the_user_finishes(monkeypatch):
     assert any(
         "Verified @chekke_00" in (message or "") for _, message in sink.events
     )
+    assert runner._api.verification_calls[0][0] == "pending"
+    assert runner._api.verification_calls[-1] == ("cleared", "job-1")
 
 
 def test_visible_verification_times_out_and_returns_the_reason(monkeypatch):
@@ -332,6 +342,32 @@ def test_visible_verification_times_out_and_returns_the_reason(monkeypatch):
 
     assert result == "suspended"
     assert instapy.login_calls == 0
+    assert [call[0] for call in runner._api.verification_calls] == ["pending"]
+
+
+def test_visible_verification_stops_when_the_job_is_no_longer_running(monkeypatch):
+    monkeypatch.setattr(runner_module.time, "sleep", lambda _seconds: None)
+
+    class _InactiveApi(_Api):
+        def verification_pending(self, job_id, reason, message):
+            super().verification_pending(job_id, reason, message)
+            return False
+
+    runner = _visible_runner()
+    runner._api = _InactiveApi()
+
+    with pytest.raises(runner_module.JobCanceled):
+        runner._wait_for_visible_verification(
+            _VisibleInstaPy(),
+            "job-1",
+            "chekke_00",
+            "suspended",
+            _Sink(),
+            lambda _percent: None,
+            SimpleNamespace(is_set=lambda: False),
+            _VisibleLoginUtil(),
+            _VisibleChallengeUtil(["suspended"]),
+        )
 
 
 def test_visible_verification_is_only_used_for_login_checks(monkeypatch):

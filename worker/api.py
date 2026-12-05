@@ -114,6 +114,18 @@ class WorkerApi:
             },
         )
 
+    def verification_pending(self, job_id: str, reason: str, message: str) -> bool:
+        """Mark that a visible browser is waiting for the user to finish a check."""
+        result = self._post(
+            "verification-pending",
+            {"jobId": job_id, "reason": reason, "message": message},
+        )
+        return bool(result.get("active"))
+
+    def verification_cleared(self, job_id: str) -> None:
+        """Clear the in-progress marker after the check is gone."""
+        self._post("verification-cleared", {"jobId": job_id})
+
     def wait_for_code(
         self,
         job_id: str,

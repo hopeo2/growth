@@ -874,6 +874,16 @@ class JobRunner:
         sink.flush()
         progress(25)
 
+        # Tell the dashboard a human check is in progress so it can show a
+        # spinner and a clear message while the user works in the window.
+        try:
+            active = self._api.verification_pending(job_id, reason, message)
+        except Exception as exc:  # noqa: BLE001 - keep the verification going
+            logger.warning("Could not report verification progress: %s", exc)
+            active = True
+        if not active:
+            raise JobCanceled("Job is no longer running")
+
         deadline = time.monotonic() + max(
             1.0, self._config.verify_timeout_seconds
         )
@@ -939,6 +949,12 @@ class JobRunner:
                 continue
 
             if not getattr(instapy, "aborting", False):
+                try:
+                    self._api.verification_cleared(job_id)
+                except Exception as exc:  # noqa: BLE001 - cleanup is best effort
+                    logger.warning(
+                        "Could not clear verification progress: %s", exc
+                    )
                 progress(60)
                 sink.add(
                     "login",

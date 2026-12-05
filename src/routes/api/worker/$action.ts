@@ -207,6 +207,35 @@ export const Route = createFileRoute("/api/worker/$action")({
 						return Response.json({ ok: true });
 					}
 
+					// The worker is waiting in a visible browser for the user to
+					// finish a human check. Keep the job running and tell the
+					// dashboard to show an in-progress card with a spinner.
+					case "verification-pending": {
+						const jobId = typeof body.jobId === "string" ? body.jobId : "";
+						if (!jobId) return badRequest("jobId is required");
+						const job = await jobsService.getJobById(jobId);
+						if (!job) return badRequest("Unknown job");
+						const message =
+							typeof body.message === "string" && body.message
+								? body.message.slice(0, 2000)
+								: "Instagram is showing a human check. Complete it in the worker's browser window.";
+						const reason = asText(body.reason, 40) ?? "challenge";
+						const active = await jobsService.markJobVerificationInProgress(
+							jobId,
+							{ message, reason },
+						);
+						return Response.json({ ok: true, active });
+					}
+
+					case "verification-cleared": {
+						const jobId = typeof body.jobId === "string" ? body.jobId : "";
+						if (!jobId) return badRequest("jobId is required");
+						const job = await jobsService.getJobById(jobId);
+						if (!job) return badRequest("Unknown job");
+						await jobsService.clearJobVerification(jobId);
+						return Response.json({ ok: true });
+					}
+
 					case "progress": {
 						const jobId = typeof body.jobId === "string" ? body.jobId : "";
 						if (!jobId) return badRequest("jobId is required");

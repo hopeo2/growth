@@ -1,6 +1,6 @@
 import { and, count, eq, gte, inArray } from "drizzle-orm";
 import type { ActivityLog, Job } from "@/db";
-import { activityLogs, getDb } from "@/db";
+import { activityLogs, getDb, jobChallenges } from "@/db";
 import { type AccountSummary, listAccounts } from "./accounts.server";
 import { listJobsForUser } from "./jobs.server";
 import {
@@ -117,6 +117,14 @@ export interface DashboardData {
 	recentLogsPage: number;
 	recentLogsPageSize: number;
 	activeJobs: Job[];
+	/** A running job whose worker is waiting for a human check right now. */
+	verification: {
+		jobId: string;
+		accountId: string;
+		username: string | null;
+		reason: string;
+		message: string | null;
+	} | null;
 	followerTotal: number;
 	followingTotal: number;
 	postTotal: number;
@@ -158,6 +166,43 @@ export async function getDashboard(
 		if (row.day === today) accumulate(todayTotals, row);
 	}
 
+	const activeJobs = jobs.filter(
+		(job) => job.status === "queued" || job.status === "running",
+	);
+
+	// A running job with a challenge row means the worker is waiting in a
+	// visible browser for the user to finish a human check. Surface it on the
+	// dashboard so the spinner is not mistaken for a stuck job.
+	const runningJobIds = jobs
+		.filter((job) => job.status === "running")
+		.map((job) => job.id);
+	const [challengeRow] =
+		runningJobIds.length === 0
+			? []
+			: await getDb()
+					.select({
+						jobId: jobChallenges.jobId,
+						reason: jobChallenges.reason,
+						message: jobChallenges.message,
+					})
+					.from(jobChallenges)
+					.where(inArray(jobChallenges.jobId, runningJobIds))
+					.limit(1);
+	const challengeJob = challengeRow
+		? jobs.find((job) => job.id === challengeRow.jobId)
+		: undefined;
+	const verification = challengeRow
+		? {
+				jobId: challengeRow.jobId,
+				accountId: challengeJob?.accountId ?? "",
+				username:
+					accounts.find((account) => account.id === challengeJob?.accountId)
+						?.username ?? null,
+				reason: challengeRow.reason,
+				message: challengeRow.message,
+			}
+		: null;
+
 	return {
 		accounts,
 		totals: { today: todayTotals, last7, last30 },
@@ -166,9 +211,8 @@ export async function getDashboard(
 		recentLogsTotal,
 		recentLogsPage: page,
 		recentLogsPageSize: pageSize,
-		activeJobs: jobs.filter(
-			(job) => job.status === "queued" || job.status === "running",
-		),
+		activeJobs,
+		verification,
 		followerTotal: accounts.reduce(
 			(sum, account) => sum + account.followers,
 			0,
