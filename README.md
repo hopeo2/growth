@@ -95,6 +95,10 @@ Stop the database with `npm run db:local:stop`; start it again with
 | `npm run worker` | Run the automation worker (claims queued jobs) |
 | `npm run db:generate` / `db:migrate` | Versioned migrations |
 
+`npm start` loads `.env` automatically (`--env-file-if-exists=.env`). If you
+deploy with environment variables instead, you can omit the file; existing
+variables are not overridden.
+
 ## Environment
 
 All variables are documented in [`.env.example`](./.env.example). The essentials:
