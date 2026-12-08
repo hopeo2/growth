@@ -39,7 +39,10 @@ export const getCurrentUser = createServerFn({ method: "GET" }).handler(
 	async () => {
 		try {
 			const profile = await getAuthenticatedProfile();
-			if (!profile) return null;
+			// A suspended account must look signed out to the router too, not
+			// just to server functions, otherwise the shell loads and every
+			// action fails with a confusing error.
+			if (!profile || profile.status !== "active") return null;
 			return toSessionUser(profile);
 		} catch {
 			// Missing config or a database hiccup should not crash SSR.

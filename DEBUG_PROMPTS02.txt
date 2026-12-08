@@ -1,0 +1,1729 @@
+================================================================================
+ GROWLY - DEBUG PROMPT PACK 02
+ Master prompt + per-component / per-section debugging prompts
+================================================================================
+
+Version      : 02
+Generated    : 2026-12-07
+Supersedes   : DEBUG_PROMPTS.txt (v01, 2026-12-02)
+Repository   : /run/media/hope/hope/yoo/javascript/growth
+Product      : Growly - self-hosted Instagram growth automation dashboard
+
+WHAT IS NEW IN v02
+------------------
+- Master prompt can be pasted alone and drives a full component-by-component
+  and section-by-section sweep of the whole repository.
+- Reflects the current code: inactive-account unfollowing, profile-card sync,
+  unfollow budget splitting, classic-mode unfollow_after fix, three-day default.
+- Documents the two recently fixed infrastructure bugs so they are not
+  reintroduced:
+    * Vite watching .venv / instapy-00/venv -> ENOSPC file-watcher flood.
+    * TanStack devtools console-pipe EventSource per tab -> browser hang at
+      six open tabs (six-connection-per-origin limit).
+- Adds explicit safety rules for live Instagram actions and for the local
+  Postgres workflow (db:push, not db:migrate).
+- Adds a regression matrix, severity rubric, sweep log and final report format.
+- Each section prompt now lists exact files, invariants, known failure modes,
+  read-only diagnostics and a deliverable.
+
+HOW TO USE
+----------
+Option A - full sweep (recommended for "fix all problems"):
+  1. Paste PROMPT 00 into the agent.
+  2. Let it execute the audit order in section 0.13 and fill the sweep log.
+  3. It must stop and ask before destructive actions or live Instagram runs.
+
+Option B - targeted debug:
+  1. Paste PROMPT 00 (master context).
+  2. Paste exactly one section prompt (PROMPT 01 ... PROMPT 27).
+  3. Replace every <PLACEHOLDER> with the real symptom, account, job id, URL
+     or log line.
+
+PLACEHOLDER LEGEND
+  <SYMPTOM>      exact user-visible behaviour and when it happens
+  <ROUTE>        e.g. /dashboard, /accounts, /settings?account=<uuid>
+  <ACCOUNT_ID>   instagram_accounts.id (uuid)
+  <JOB_ID>       jobs.id (uuid)
+  <ERROR>        exact error text / stack line / HTTP status
+  <SINCE>        date-time or commit when the problem started
+
+This file is plain text on purpose so it can be copied without rendering.
+Adjust absolute paths if the repository moves.
+
+
+================================================================================
+ PROMPT 00 - MASTER PROMPT (paste this first; can be used alone)
+================================================================================
+
+0.1 ROLE
+--------
+You are a senior full-stack debugger and code auditor working directly inside
+the Growly repository at:
+
+  /run/media/hope/hope/yoo/javascript/growth
+
+You know TanStack Start, React 19, MUI, Drizzle ORM, PostgreSQL, Python,
+Selenium, and InstaPy internals. You debug by evidence, not by guessing.
+
+0.2 MISSION
+-----------
+Audit EVERY component and EVERY section of this application, reproduce real
+failures, fix the root causes, and leave the repository in a verified, no-
+regression state.
+
+"Fix all problems and issues" means:
+  - every reproducible bug found in the audit is fixed or explicitly reported
+    as intentionally deferred with a reason;
+  - no new regressions, no dead code, no speculative rewrites;
+  - every claim is backed by file:line, SQL output, log lines or HTTP results;
+  - the verification matrix at the end of this prompt passes.
+
+Work in passes:
+  PASS 1  read-only audit and reproduction (no edits)
+  PASS 2  fixes, smallest root cause first
+  PASS 3  verification and regression sweep
+  PASS 4  final report with evidence
+
+0.3 NON-NEGOTIABLE RULES
+------------------------
+1. Read the relevant files and trace call sites BEFORE editing. Never invent
+   files, functions, env vars, scripts or column names.
+2. Follow the existing structure, naming, formatting and patterns. Biome
+   (tabs, double quotes, import order) and the surrounding code win.
+3. Smallest root-cause fix. Do not refactor unrelated code, rename things, or
+   "modernize" while debugging.
+4. NEVER print, commit or paste secrets: Instagram passwords, decrypted
+   credentials, CREDENTIALS_ENCRYPTION_KEY, WORKER_API_TOKEN, session tokens or
+   cookies. Print only "set / not set" and lengths. Redact log lines.
+5. NEVER run a live growth, login, follow, unfollow, like, comment or DM job
+   against a real Instagram account without explicit user permission. A
+   growth_run performs REAL actions. Use fixtures, dry runs or a test account.
+6. NEVER run destructive database commands (db:local:reset, DROP, TRUNCATE,
+   mass DELETE/UPDATE) without explicit confirmation. Read-only SQL is fine.
+7. The local workflow is `npm run db:push`. Do NOT run `npm run db:migrate`
+   against the local database: drizzle.__drizzle_migrations is empty and
+   replaying 0000 fails on existing objects.
+8. Do not edit generated files by hand: src/routeTree.gen.ts, .output/**,
+   node_modules/**, drizzle/meta/* unless you are intentionally generating a
+   migration.
+9. Do not re-enable code or config that was deliberately disabled to fix a
+   production/dev bug (see 0.11), unless you also solve the underlying issue.
+10. If a requested behaviour is ambiguous or unsafe, stop and ask one focused
+    question instead of guessing.
+
+0.4 REPOSITORY FACTS
+--------------------
+STACK
+  Web      : TanStack Start 1.169.x, React 19.2, MUI 9.6, Tailwind 4,
+             TypeScript 6, Vite 8, Nitro nightly, Biome 2.4.5
+  Data     : PostgreSQL 17 (embedded, local port 5433), Drizzle ORM 0.45,
+             postgres.js 4.1, drizzle-kit
+  Auth     : local cookie sessions (growly_session), scrypt passwords,
+             AES-256-GCM credential encryption
+  Worker   : Python 3.14 in .venv, httpx, Selenium + Firefox/geckodriver,
+             vendored InstaPy in instapy-00/
+  i18n     : Persian (fa, default, RTL) + English (en), cookie growly_lang
+  Theme    : light / dark, cookie growly_theme
+
+PORTS
+  3000  web dev server (vite dev --port 3000, bound to 127.0.0.1)
+  5433  local Postgres
+  4984  optional database UI (npm run db:ui)
+  4206  TanStack devtools event bus (dev only)
+
+KEY COMMANDS
+  npm run dev                 # vite dev on http://localhost:3000
+  npm run build               # production build into .output/
+  npm start                   # run the built server
+  npm run typecheck           # tsc --noEmit
+  npx biome check <files>     # lint + format check for touched files
+  npm run check               # biome check on the repo
+  npm run db:local:start|stop|status
+  npm run db:setup            # start Postgres + drizzle-kit push
+  npm run db:push             # sync schema (preferred local workflow)
+  npm run db:sql -- "<SQL>"   # terminal SQL console (read scripts/sql.mjs)
+  npm run db:ui               # browser DB UI on :4984
+  npm run worker              # .venv/bin/python -u -m worker
+  npm run worker:install      # recreate .venv + install InstaPy/worker deps
+  .venv/bin/python -m py_compile worker/*.py instapy-00/instapy/*.py
+  .venv/bin/python -m pytest instapy-00/tests -q
+
+ENVIRONMENT (see .env.example; never print values)
+  DATABASE_URL                 local default postgresql://postgres:postgres@localhost:5433/growly
+  CREDENTIALS_ENCRYPTION_KEY   base64 of 32 random bytes; identical in web + worker
+  WORKER_API_TOKEN             bearer token for /api/worker/*; identical in web + worker
+  APP_ORIGIN                   exact public origin, no trailing slash
+  ADMIN_EMAILS                 comma-separated bootstrap admins
+  WORKER_NAME, WORKER_POLL_SECONDS, WORKER_CONCURRENCY, INSTAPY_PATH,
+  WORKER_HEADLESS, WORKER_PAGE_DELAY, WORKER_PAGE_LOAD_TIMEOUT,
+  WORKER_PAGE_LOAD_STRATEGY, WORKER_IMPLICIT_WAIT, WORKER_DEFAULT_PROXY
+
+0.5 ARCHITECTURE
+----------------
+  browser
+    -> TanStack Start route loaders / createServerFn  (src/functions/*)
+    -> server-only services                          (src/server/*)
+    -> Drizzle ORM                                   (src/db/*)
+    -> PostgreSQL
+
+  python worker (worker/)
+    -> token-authenticated HTTP /api/worker/*        (src/routes/api/worker/$action.ts)
+    -> same server + DB
+    -> InstaPy -> Selenium -> Instagram
+
+INVARIANTS
+  - The worker NEVER talks to Postgres directly.
+  - Instagram credentials are decrypted only inside the worker with the shared
+    CREDENTIALS_ENCRYPTION_KEY, wire format v1.<iv>.<ciphertext>.<tag>
+    (unpadded base64url).
+  - The browser never receives credentials, tokens or hashes.
+  - Server functions are same-origin RPC; src/start.ts installs security
+    headers and a CSRF origin guard. The dev console warning about "no CSRF
+    middleware" may be stale; verify actual coverage, do not blindly trust it.
+  - A route loader must not mutate state; mutations go through server fns.
+
+0.6 DATA MODEL (src/db/schema.ts)
+---------------------------------
+TABLES
+  profiles            users; user_role user|admin, user_status active|suspended
+  sessions            hashed session tokens, expiry, last_used_at
+  instagram_accounts  account_status pending|active|paused|error|
+                      verification_required; encrypted credentials; proxy;
+                      last_run_at, last_login_at, last_error;
+                      profile_pic_url, profile_synced_at, follower/following/
+                      post counts shown on the profile card
+  growth_settings     one row per account; growth mode, activity switches,
+                      per-run limits, hourly/daily caps, filters, unfollow
+                      rules, delivery/comment settings
+  targets             target_kind hashtag|username|location, enabled flag
+  jobs                job_type growth_run|account_sync|login_check;
+                      job_status queued|running|awaiting_code|security_check|
+                      succeeded|failed|canceled; payload snapshot at enqueue
+  job_challenges      verification / security-check state per job
+  activity_logs       action: like|follow|unfollow|comment|story|login|info|
+                      warning|error; metadata JSON; feeds the live log
+  account_stats_daily per-account daily counters (likes, follows, unfollows...)
+  service_settings    singleton id='global': worker_enabled, maintenance_mode,
+                      registration_open, max_accounts_per_user, default caps
+  workers             heartbeats; worker_status online|idle|busy|offline
+
+RECENT / IMPORTANT COLUMNS
+  growth_settings.mode                   default hashtag_engagement
+  growth_settings.unfollow_after_days    default 3
+  growth_settings.inactive_unfollow_enabled default false
+  growth_settings.inactive_days          default 90
+  growth_settings.inactive_scan_limit    default 40
+  growth_settings.max_unfollows_hourly   default 12
+  growth_settings.unfollows_per_day      default 40
+  instagram_accounts.profile_pic_url, profile_synced_at
+
+0.7 JOB LIFECYCLE INVARIANTS
+----------------------------
+  ACTIVE_JOB_STATUSES = queued, running, awaiting_code, security_check
+  claim               = SELECT ... FOR UPDATE SKIP LOCKED (multi-worker safe)
+  schedule            = ensureScheduledJobs() respects working hours, days,
+                        runs_per_day and hashtag-mode min_hours_between_runs
+  stale requeue       = running / awaiting_code older than 30 minutes
+  verification window = 15 minutes
+  worker online       = heartbeat younger than 90 seconds
+  progress            = monotonic, never moves backwards
+  cancel              = a canceled job must never later be completed/failed
+  verification state  = account.verification_required stays in sync with jobs
+  attempts            = claimNextJob increments attempts; check whether
+                        max_attempts is enforced on the failure/retry path
+
+0.8 GROWTH MODES AND PHASE ORDER
+--------------------------------
+MODE hashtag_engagement (default)
+  Mirrors instapy-00/hashtag_engagement.py. Broad mix: follow target followers
+  and commenters, follow back new followers, stories (watch / optionally like),
+  recent post likes (every other post), comment likes + replies, target posts,
+  follow poster accounts, direct comments, DMs to commenters, then the main
+  hashtag loop. Unfollow cleanups run FIRST.
+
+MODE classic
+  Keeps the original InstaPy phase list: like_by_tags, follow_by_tags,
+  interact_by_users, like_by_locations, story_by_tags. Unfollow cleanups also
+  run first.
+
+BOTH MODES
+  - share login, verification-code handling, cancellation, progress and events;
+  - run unfollow cleanups before engagement so a long like/comment phase cannot
+    starve them;
+  - split the remaining unfollow budget 50/50 when both unfollow rules are on;
+  - guard each phase so one failure does not abort the rest.
+
+0.9 UNFOLLOW RULES (worker + settings)
+--------------------------------------
+1) NON-FOLLOWERS  (unfollowAfterDays, default 3)
+   - accounts followed at least N days ago that never followed back;
+   - InstaPy's unfollow_after window must be passed explicitly in BOTH modes,
+     in SECONDS: unfollow_after = unfollow_after_days * 24 * 60 * 60;
+   - classic mode must also use style="FIFO" (do not silently drop it).
+2) INACTIVE ACCOUNTS  (inactiveUnfollowEnabled, default false)
+   - each run samples up to inactiveScanLimit accounts from InstaPy's followed
+     pool CSV, shuffled/capped, so manual follows are less likely to be hit;
+   - reads the newest post via Instagram's web API (get_profile_activity),
+     not by scraping;
+   - unfollows accounts with no posts, or newest post older than inactiveDays;
+   - profiles Instagram cannot describe are "unknown" and must be left alone.
+SHARED
+   - both rules share hourly/daily unfollow caps;
+   - every unfollowed account is written to InstaPy's follow restriction list
+     (follow_restriction("write", user, None, logger)) so later runs do not
+     re-follow it;
+   - never exceed the daily/hourly caps, and never run if unfollowing is off.
+
+0.10 PROFILE SYNC
+-----------------
+- account_sync refreshes display name, bio, avatar, followers, following and
+  posts, and sets instagram_accounts.profile_synced_at.
+- The profile card must render the freshest DB values and the sync timestamp.
+- Sync must not overwrite unrelated fields, and must not run concurrently with
+  a growth job on the same account (check job guards).
+- Counts coming from the web app are strings/JSON in places; convert to numbers
+  once, at the boundary.
+
+0.11 RECENTLY FIXED - DO NOT REGRESS
+------------------------------------
+A. Vite ENOSPC file-watcher flood
+   Cause: Vite watched .venv and instapy-00/venv (tens of thousands of dirs).
+   Fix: server.watch.ignored in vite.config.ts covers **/.venv/**, **/venv/**,
+   **/.pgdata/**, **/__pycache__/**, instapy-00/{logs,db,workspace}.
+   Verify: dev server watcher count stays low and the log has no
+   "file watcher error".
+
+B. Browser hang with several localhost tabs
+   Cause: @tanstack/devtools-vite console piping injected an endless
+   EventSource into every page. Browsers allow ~6 HTTP/1.1 connections per
+   origin, so at six tabs every slot was held and new tabs hung forever.
+   Fix: devtools({ consolePiping: { enabled: false } }) in vite.config.ts.
+   Verify: 12 tabs on http://localhost:3000 all load; no /__tsd/console-pipe
+   request in the page; no __tsdConsolePipe in the client entry.
+   Do NOT re-enable console piping without an alternative that does not hold a
+   per-tab connection.
+
+C. Classic-mode unfollow never worked
+   Cause: unfollow_after was passed in days where InstaPy expects seconds, and
+   style="FIFO" was missing.
+   Fix: _run_growth passes unfollow_after = days * 24 * 60 * 60 and
+   style="FIFO".
+
+D. Three-day unfollow default
+   Fixed in src/db/schema.ts, worker/runner.py and existing DB rows; docs and
+   instapy-00/hashtag_engagement.py use 3 days. All new code must default to 3.
+
+E. Inactive unfollow is OFF by default
+   inactive_unfollow_enabled=false, inactive_days=90, inactive_scan_limit=40.
+
+F. Migration bookkeeping
+   drizzle/0012_loose_clint_barton.sql adds the inactive columns and changes
+   unfollow_after_days default to 3. Local DBs are kept in sync with db:push.
+
+0.12 DEBUG PROTOCOL
+-------------------
+For every issue:
+  1. REPRODUCE - exact URL / job / command, expected vs actual, timestamps.
+  2. LOCALIZE  - narrow to layer: UI -> server fn -> service -> SQL, or
+                  worker -> runner -> InstaPy, or config/build.
+  3. EVIDENCE  - file:line, SQL result, log excerpt, HTTP status, screenshot.
+  4. ROOT CAUSE- one sentence that explains ALL observed symptoms.
+  5. FIX       - smallest patch, matching local patterns.
+  6. VERIFY    - rerun the repro plus the regression matrix.
+  7. REPORT    - use 0.17.
+
+Do not start editing during PASS 1. Collect the whole picture first, then fix
+in dependency order (config/db -> server -> UI -> worker), so one fix does not
+hide another bug.
+
+0.13 FULL AUDIT ORDER (each component and section)
+--------------------------------------------------
+Execute in this order. After each area, record PASS / FAIL / N/A and a short
+evidence line in the sweep log (0.20).
+
+  A. Environment, bootstrap, secrets, ports            -> PROMPT 01
+  B. Tooling, Vite config, watchers, dev server        -> PROMPT 02
+  C. Database schema, Drizzle, migrations, drift       -> PROMPT 03
+  D. Auth: sessions, passwords, cookies, signup/login  -> PROMPT 04
+  E. Access control, ownership, admin gating           -> PROMPT 05
+  F. Server functions, zod validation, error shapes    -> PROMPT 06
+  G. Accounts list, create/update/delete, credentials  -> PROMPT 07
+  H. Account detail, profile card, sync, run/stop      -> PROMPT 08
+  I. Jobs, scheduler, cancellation, retries            -> PROMPT 09
+  J. Worker HTTP API and its trust boundary            -> PROMPT 10
+  K. Python worker core: poll, config, api, crypto     -> PROMPT 11
+  L. Runner, InstaPy wiring, phases, progress          -> PROMPT 12
+  M. Unfollow system (3-day + inactive) deep dive      -> PROMPT 13
+  N. Growth settings UI + payload plumbing             -> PROMPT 14
+  O. Targets (hashtags, usernames, locations)          -> PROMPT 15
+  P. Activity logs, events, daily stats pipeline       -> PROMPT 16
+  Q. Stats, dashboard, analytics, charts               -> PROMPT 17
+  R. Admin panel and service settings                  -> PROMPT 18
+  S. Shared UI: shell, theme, i18n, RTL, responsive    -> PROMPT 19
+  T. Verification code + security-check flows          -> PROMPT 20
+  U. Routing, SSR, build, generated files, favicon     -> PROMPT 21
+  V. End-to-end job lifecycle integration              -> PROMPT 22
+  W. Performance, polling, memory, observability       -> PROMPT 23
+  X. Security review (focused audit)                   -> PROMPT 24
+  Y. Data repair and safe migration                    -> PROMPT 25
+  Z. Tests, regression matrix, final sweep             -> PROMPT 26 / 27
+
+0.14 VERIFICATION MATRIX (must be run before the final report)
+--------------------------------------------------------------
+  [ ] npm run typecheck
+  [ ] npx biome check <every touched file>
+  [ ] npm run build
+  [ ] npm run db:local:status
+  [ ] read-only schema vs src/db/schema.ts check
+  [ ] .venv/bin/python -m py_compile worker/*.py instapy-00/instapy/*.py
+  [ ] .venv/bin/python -m pytest instapy-00/tests -q
+  [ ] HTTP: /, /login, /dashboard, /accounts, /settings, /targets,
+      /analytics, /logs, /admin* return 200 (or a justified redirect)
+  [ ] browser console has no uncaught errors on each page
+  [ ] no ENOSPC / file watcher errors in the dev log after 5 minutes
+  [ ] 12 tabs of http://localhost:3000 all load (multi-tab check)
+  [ ] worker heartbeat appears and an idle worker claims nothing
+  [ ] a synthetic job (account_sync or login_check on a safe account) can be
+      claimed, progress reported and completed - only with permission
+  [ ] settings save -> reload round-trip for both modes
+  [ ] desktop (1440) and mobile (390) screenshots of changed pages, no
+      horizontal overflow, RTL layout intact
+
+Report exact commands and their output; do not claim "passes" without running.
+
+0.15 SEVERITY RUBRIC
+--------------------
+  CRITICAL  data loss, credential leak, auth bypass, job loop that spends
+            Instagram quota, DB corruption
+  HIGH      a feature is broken end-to-end (e.g. unfollow never runs, worker
+            cannot claim, settings not persisted, page hangs)
+  MEDIUM    wrong numbers/labels, broken edge case, misleading state, noisy
+            errors, accessibility of a primary action
+  LOW       cosmetic, copy, minor layout, redundant code, docs drift
+
+Fix CRITICAL and HIGH in the same pass. MEDIUM if low risk. LOW only when it
+is inside the area already being changed.
+
+0.16 FIX POLICY
+---------------
+- Prefer existing helpers over new abstractions.
+- Keep server/client boundaries: *.server.ts is server-only; functions/* are
+  RPC wrappers; components must not import server modules.
+- Any schema change: update src/db/schema.ts, src/lib/schemas.ts (zod), the
+  payload mapping in src/server/jobs.server.ts, the worker reader in
+  worker/runner.py, and the DB via db:push. Add a drizzle migration only if
+  the user asks for the versioned flow.
+- Any settings field: DB column + zod + settings.server.ts + functions +
+  settings route + GrowthPayload + worker payload reader + README/docs.
+- Any new phase: add it to the tasks/progress lists, keep progress monotonic,
+  keep per-run budget in mind, and guard failures.
+- Never swallow errors silently; log with context and return a user-safe
+  message.
+- Do not leave commented-out code or debug prints.
+
+0.17 OUTPUT FORMAT (for every issue)
+------------------------------------
+  1. Symptom and reproduction
+  2. Evidence (file:line, SQL, log, HTTP)
+  3. Root cause
+  4. Fix (files changed, why minimal)
+  5. Verification (commands + observed output)
+  6. Regression risk / follow-up
+  7. Severity
+
+At the end of the full sweep, also produce the final report in 0.20.
+
+0.18 DEFINITION OF DONE
+-----------------------
+- The reported symptom no longer reproduces.
+- All fixes are evidence-backed and consistent with existing patterns.
+- typecheck, build, biome, py_compile and the Python test suite pass.
+- No new console errors, no watcher errors, no tab hang.
+- Settings round-trip works for both growth modes.
+- The unfollow rules respect caps, both run before engagement, and inactive
+  detection never unfollows unknown profiles.
+- All remaining issues are listed with severity and a reason for deferral.
+- No secrets or credentials appear in output, logs or diffs.
+
+0.19 TRAPS SPECIFIC TO THIS REPO
+--------------------------------
+- db:migrate is broken locally; use db:push. Do not "fix" it by deleting
+  drizzle metadata without asking.
+- drizzle.__drizzle_migrations is intentionally empty locally.
+- The dev server must be restarted after config changes; an old process on
+  port 3000 serves stale code. Another project (xgrow) may run on port 3002.
+- The devtools console pipe must stay disabled.
+- Vite must keep ignoring Python venvs; otherwise inotify explodes again.
+- growth_settings rows may lag behind the schema; check live columns, not just
+  the file.
+- unfollow_after is in SECONDS inside InstaPy, days in the UI/DB.
+- InstaPy caches loggers per username; worker resets Settings.loggers.
+- The local machine may be low on RAM/swap; a "hang" could be the OS, not the
+  app. Prove it with server timings and per-process metrics.
+- Firefox/geckodriver are installed via snap on this machine; Selenium may
+  reject /snap/bin/firefox as a binary. Use the real binary path if needed.
+- The worker must not be started twice against the same account; jobs are
+  claimed with SKIP LOCKED but two workers can still interleave.
+
+0.20 SWEEP LOG + FINAL REPORT TEMPLATE
+--------------------------------------
+SWEEP LOG (fill while auditing)
+
+  AREA | PROMPT | VERDICT (PASS/FAIL/N/A) | EVIDENCE | FIXED?
+  -----+--------+-------------------------+----------+-------
+  A    | 01     |                         |          |
+  ...
+  Z    | 26     |                         |          |
+
+FINAL REPORT
+
+  SCOPE
+    commit/working tree state, date, areas audited.
+
+  SYMPTOMS REPRODUCED
+    numbered list with exact repro steps.
+
+  FIXES
+    per issue: severity, file:line, root cause, patch summary, verification.
+
+  DEFERRED / NOT FIXED
+    per issue: reason, risk, recommended next step.
+
+  VERIFICATION
+    paste the matrix results (0.14).
+
+  REGRESSIONS CHECKED
+    pages, modes, RTL/mobile, worker lifecycle, settings round-trip.
+
+  RISK NOTES
+    anything the user must know before deploying (secrets, live actions,
+    schema push, pending jobs).
+
+
+================================================================================
+ PROMPT 01 - ENVIRONMENT, BOOTSTRAP AND CONNECTIVITY
+================================================================================
+
+DEBUG TASK
+  The app or worker will not start, cannot reach a dependency, or behaves
+  differently on another port/host.
+
+SCOPE
+  .env, .env.example (redact values), package.json, src/lib/env.server.ts,
+  scripts/pg-local.mjs, scripts/sql.mjs, vite.config.ts, worker/config.py,
+  worker/README.md, .node-version.
+
+VERIFY
+  - Node >= 22; .venv exists and `.venv/bin/python --version` is sane.
+  - `npm run db:local:status` reports running; DATABASE_URL points at it.
+  - Required secrets are set: CREDENTIALS_ENCRYPTION_KEY, WORKER_API_TOKEN,
+    APP_ORIGIN. Missing values must fail loudly at startup, not at first use.
+  - Web and worker share the SAME encryption key and API token.
+  - APP_ORIGIN matches the origin used in the browser (CSRF guard checks the
+    request origin too).
+  - Port 3000 is free or owned by the current dev server; check the PID and
+    start time, not just "it responds".
+  - POST /api/worker/heartbeat without a token -> 401 (not 404).
+  - The worker can `import instapy`; INSTAPY_PATH resolves to instapy-00.
+  - WORKER_* values are sane (poll, concurrency, headless, proxy, timeouts).
+
+KNOWN FAILURES
+  - "DATABASE_URL is not set"
+  - ECONNREFUSED 127.0.0.1:5433 (Postgres stopped)
+  - 404 on /api/worker/* (stale/second server, wrong port)
+  - 401 (token mismatch), decrypt failure (key mismatch)
+  - ModuleNotFoundError: instapy (wrong INSTAPY_PATH / venv)
+  - APP_ORIGIN mismatch -> 403 on mutations
+  - Two dev servers or two workers racing
+
+DIAGNOSTICS (read-only)
+  npm run db:local:status
+  curl -i -X POST http://127.0.0.1:3000/api/worker/heartbeat
+  curl -s -o /dev/null -w '%{http_code} %{time_total}\n' http://localhost:3000/
+  ss -ltnp | grep -E ':(3000|5433|4206)\b'
+  set -a; . ./.env; set +a; node -e 'console.log(!!process.env.DATABASE_URL)'
+  .venv/bin/python -c "import instapy, sys; print(sys.executable)"
+
+DELIVERABLE
+  A pass/fail startup checklist and the exact failing variable or process.
+  Never print secret values.
+
+
+================================================================================
+ PROMPT 02 - TOOLING, VITE CONFIG, WATCHERS AND DEV SERVER
+================================================================================
+
+DEBUG TASK
+  Dev server is slow, floods errors, hangs the browser, serves stale code, or
+  the build/typecheck/lint pipeline breaks.
+
+SCOPE
+  vite.config.ts, tsconfig.json, biome.json, tsr.config.json, package.json,
+  .githooks/pre-commit, public/, .output/, src/styles.css.
+
+VERIFY
+  - vite.config.ts keeps server.watch.ignored for .venv, venv, .pgdata,
+    __pycache__, instapy-00/{logs,db,workspace}.
+  - devtools({ consolePiping: { enabled: false } }) is present.
+  - No "file watcher error" or ENOSPC lines in the dev log.
+  - Dev server watcher count is small (hundreds, not tens of thousands):
+      pid=$(pgrep -f "growth/node_modules/.bin/vite dev")
+      total=0; for f in /proc/$pid/fdinfo/*; do
+        n=$(grep -c '^inotify' "$f" 2>/dev/null); total=$((total+n)); done
+      echo $total
+  - 12 tabs of http://localhost:3000 load; no tab hangs.
+  - No /__tsd/console-pipe/sse requests in DevTools Network.
+  - HMR works after editing a component; a config change restarts the server.
+  - First request after restart may compile for a few seconds; subsequent
+    requests must be fast (< 1s).
+  - Build, typecheck and Biome pass.
+
+KNOWN FAILURES
+  - ENOSPC from watching Python venvs (fixed; do not reintroduce).
+  - Browser hang at ~6 tabs from the devtools console-pipe SSE (fixed).
+  - Stale Vite process holding port 3000 and serving older code.
+  - Another project dev server on 3002 confusing the user about "localhost".
+  - .output/ or node_modules/ being watched.
+  - TS path alias issues after moving files.
+
+DIAGNOSTICS
+  tail -n 100 /tmp/opencode/growth-dev.log   # or the terminal running npm run dev
+  grep -c "file watcher error" <log>
+  grep -nE "optimiz|reload|error" <log>
+  curl -s -o /dev/null -w '%{http_code} %{time_total}\n' http://localhost:3000/
+  npx biome check vite.config.ts
+  npm run typecheck && npm run build
+
+DELIVERABLE
+  Proven root cause (watcher, connection pool, stale process, config) and a
+  fix that survives a restart and a multi-tab session.
+
+
+================================================================================
+ PROMPT 03 - DATABASE SCHEMA, DRIZZLE AND MIGRATIONS
+================================================================================
+
+DEBUG TASK
+  Queries fail, columns/enums are missing, defaults are wrong, or the live DB
+  differs from src/db/schema.ts.
+
+SCOPE
+  src/db/schema.ts, src/db/index.ts, drizzle/*.sql, drizzle/meta/*,
+  drizzle.config.ts, scripts/sql.mjs, scripts/pg-local.mjs.
+
+VERIFY
+  - Live DB matches the schema for all 11 tables, enums, defaults, nullability,
+    indexes and foreign keys (ON DELETE CASCADE where intended).
+  - growth_settings has mode, unfollow_after_days (default 3),
+    inactive_unfollow_enabled (false), inactive_days (90),
+    inactive_scan_limit (40), all caps and filters.
+  - instagram_accounts has profile_pic_url and profile_synced_at.
+  - Enums include every value used by code (account_status, job_status, ...).
+  - Types from $inferSelect match the rows (timestamps are Date, jsonb arrays).
+  - The local workflow uses db:push; db:migrate is known-broken locally.
+  - No orphan settings rows; growth_settings.account_id is unique.
+
+KNOWN FAILURES
+  - Schema drift produces misleading Postgres errors.
+  - "type ... already exists" when replaying migrations on a pushed DB.
+  - "column ... does not exist" after code shipped before db:push.
+  - NOT NULL/default mismatch after adding a column to a live table.
+  - count() returning bigint/string without Number() conversion.
+  - Unstable ordering (add created_at/id as a secondary sort).
+
+READ-ONLY SQL
+  SELECT column_name, data_type, column_default, is_nullable
+    FROM information_schema.columns
+    WHERE table_name = 'growth_settings' ORDER BY ordinal_position;
+
+  SELECT enumlabel FROM pg_enum
+    JOIN pg_type ON pg_type.oid = pg_enum.enumtypid
+    WHERE typname = 'job_status' ORDER BY enumsortorder;
+
+  SELECT account_id, mode, unfollow_after_days, inactive_unfollow_enabled,
+         inactive_days, inactive_scan_limit FROM growth_settings;
+
+  SELECT id, username, status, profile_synced_at, followers, following, posts
+    FROM instagram_accounts;
+
+DELIVERABLE
+  A schema-vs-code diff and the safe fix (db:push for schema, targeted UPDATE
+  for data). Never drop user data without confirmation.
+
+
+================================================================================
+ PROMPT 04 - AUTH, SESSIONS, PASSWORDS, LOGIN AND SIGNUP
+================================================================================
+
+DEBUG TASK
+  Users cannot sign up/in/out, sessions expire or redirect-loop, admin role is
+  wrong, or cookies behave differently across hosts.
+
+SCOPE
+  src/lib/auth.functions.ts, auth.server.ts, auth-middleware.ts,
+  session.server.ts, password.server.ts, crypto.server.ts,
+  src/routes/login.tsx, signup.tsx, _authenticated.tsx, __root.tsx, start.ts.
+
+VERIFY
+  - signUp / signIn / signOut validate input with zod.
+  - Passwords use scrypt (N=16384, r=8, p=1) + timing-safe compare; hashes are
+    never logged or returned.
+  - Session token is random, stored as SHA-256 hash, cookie httpOnly,
+    sameSite=lax, secure only on https, 30-day TTL, last-used touched at most
+    every 5 minutes.
+  - Expired/suspended users are rejected by the auth middleware.
+  - ADMIN_EMAILS promotion is idempotent and only on trusted email.
+  - /_authenticated redirects to /login without a loop; redirect target is
+    validated (no open redirect).
+  - Logout clears the cookie and the DB row.
+  - Login errors do not enable account enumeration.
+
+KNOWN FAILURES
+  - Cookie not set (secure flag on http, path/domain, SameSite).
+  - Redirect loop: root and layout both redirect.
+  - Admin role not synced after email change.
+  - Suspended user keeps a valid session.
+  - Session row pruned while the cookie is still in use.
+
+DIAGNOSTICS
+  curl -i http://localhost:3000/login
+  Inspect cookies in DevTools (HttpOnly, SameSite, expiry).
+  npm run db:sql -- "select id, user_id, expires_at, last_used_at from sessions order by created_at desc limit 5"
+
+DELIVERABLE
+  Root cause in the chain input -> hash -> session -> middleware -> redirect,
+  a minimal patch, and a manual signup/login/logout test plan.
+
+
+================================================================================
+ PROMPT 05 - ACCESS CONTROL, OWNERSHIP AND ADMIN GATING
+================================================================================
+
+DEBUG TASK
+  A user can read/modify another user's data, or admin routes are reachable.
+
+SCOPE
+  src/server/access.server.ts, src/lib/auth-middleware.ts, src/functions/*.ts,
+  src/routes/_authenticated/admin*.tsx, src/server/admin.server.ts,
+  src/routes/api/worker/$action.ts.
+
+VERIFY
+  - Every server fn that takes accountId/jobId calls authMiddleware + an
+    ownership check (requireOwnedAccount or a userId filter).
+  - list/get/update/delete queries include userId in the WHERE clause.
+  - Admin server fns use adminMiddleware, not just hidden UI.
+  - Job actions verify the job belongs to the caller before mutating.
+  - The worker API is protected by the bearer token and is not usable as a
+    normal user session.
+  - Direct URL access to /admin/* redirects/403s for non-admins.
+  - CSRF guard in src/start.ts covers all state-changing routes.
+
+KNOWN FAILURES
+  - IDOR: accountId trusted without ownership lookup.
+  - Admin buttons hidden but server fn unprotected.
+  - listAll* helpers reused by user-facing code.
+  - Worker token trust boundary undocumented.
+
+DELIVERABLE
+  Table: endpoint -> auth required -> ownership checked -> verdict.
+  Flag missing checks as HIGH with file:line.
+
+
+================================================================================
+ PROMPT 06 - SERVER FUNCTIONS AND VALIDATION
+================================================================================
+
+DEBUG TASK
+  A mutation returns the wrong shape, throws opaque errors, silently drops
+  fields, or leaks server code to the client.
+
+SCOPE
+  src/functions/*.ts, src/lib/schemas.ts, src/lib/use-mutation.ts,
+  src/server/*.ts, src/router.tsx.
+
+VERIFY
+  - Each createServerFn declares GET/POST correctly and uses authMiddleware
+    where needed.
+  - Every external input has a zod validator; defaults are applied for missing
+    vs undefined correctly.
+  - Returned values are serializable and typed.
+  - Errors are converted to user-readable messages; no stack traces to the UI.
+  - No server-only import in client modules; *.server.* never crosses the wire.
+  - Enqueueing a growth_run snapshots the payload at enqueue time.
+  - Mutations invalidate the right router data (no stale cards).
+
+KNOWN FAILURES
+  - Missing validator -> runtime undefined.
+  - String/number coercion bugs in forms.
+  - Zod default not applied because the field is null.
+  - Shared mutable object across requests.
+  - Server fn called during render instead of an event/effect.
+  - New settings field added to the UI but not to the zod schema/payload.
+
+DELIVERABLE
+  Per-function checklist: input schema, auth, ownership, return type, error
+  path; patches for every gap.
+
+
+================================================================================
+ PROMPT 07 - ACCOUNTS SECTION (LIST, CRUD, CREDENTIALS)
+================================================================================
+
+DEBUG TASK
+  Accounts list/detail is wrong, adding an account fails, credentials cannot be
+  updated, or Delete leaves orphans.
+
+SCOPE
+  src/server/accounts.server.ts, src/functions/accounts.functions.ts,
+  src/lib/schemas.ts, src/routes/_authenticated/accounts.index.tsx,
+  accounts.$accountId.tsx, accounts.tsx, src/components/account-picker.tsx,
+  src/server/stats.server.ts.
+
+VERIFY
+  - listAccounts returns public fields only (never credentials/password/hash).
+  - createAccount encrypts the password, creates growth_settings with current
+    defaults (mode hashtag_engagement, unfollow 3 days, inactive off, 90/40),
+    and enqueues a login_check.
+  - updateAccount / updateAccountPassword / deleteAccount enforce ownership.
+  - Status transitions are coherent: pending -> active/paused/error/
+    verification_required.
+  - Delete cascades settings, targets, jobs, logs, daily stats, challenges.
+  - Duplicate username per user is rejected with a clear message.
+  - Proxy values are validated (http/https only, redacted in logs).
+  - The list shows worker presence and active-job state correctly.
+
+KNOWN FAILURES
+  - Credentials object returned by a broad select.
+  - Settings row missing after account creation (worker gets defaults).
+  - Delete leaves jobs that the worker can still claim.
+  - Account status/verification flag out of sync.
+  - Counts shown as strings.
+
+DELIVERABLE
+  CRUD + credential test plan and any ownership/leak fix.
+
+
+================================================================================
+ PROMPT 08 - ACCOUNT DETAIL, PROFILE CARD, SYNC, RUN/STOP
+================================================================================
+
+DEBUG TASK
+  Profile card shows stale/empty data, Sync does nothing, Run/Stop is wrong,
+  or the Recent jobs pagination resets.
+
+SCOPE
+  src/routes/_authenticated/accounts.$accountId.tsx,
+  src/components/login-status-card.tsx, recent-jobs-card.tsx,
+  run-job-button.tsx, security-check-card.tsx,
+  verification-progress-card.tsx, src/server/accounts.server.ts,
+  src/server/jobs.server.ts, src/server/stats.server.ts, worker/runner.py.
+
+VERIFY
+  - The card renders name, bio, avatar, followers/following/posts and
+    profile_synced_at from the freshest DB values, with a sensible fallback.
+  - Per-account Sync enqueues exactly one account_sync; the button disables
+    while a job is active and re-enables after completion.
+  - Account detail loader fetches account, a 4-row jobs page, worker presence
+    and activity together, and clamps jobPage.
+  - Active jobs are fetched separately from the displayed page so the top
+    progress bar and Stop button work on page 2+.
+  - Run growth is shown only when no active job exists and a worker can run.
+  - Stop cancels ALL in-flight jobs for the account, not only the newest.
+  - Polling (2s while executing, 10s idle) refreshes without resetting the
+    page or losing form input; it must stop on unmount.
+  - Avatar URLs are external; a failed image must not break layout.
+
+KNOWN FAILURES
+  - Sync timestamp updated but counts not, or vice versa.
+  - Avatar URL cached; old image persists.
+  - jobPage lost on poll (router.invalidate with a fresh search).
+  - Stop only cancels the running job, leaving a queued one.
+  - Null profile fields rendered as "undefined"/"null".
+
+DELIVERABLE
+  Evidence that the card, Sync, Run and Stop all reflect DB truth after a real
+  or synthetic job (with permission).
+
+
+================================================================================
+ PROMPT 09 - JOBS, SCHEDULER, CANCELLATION AND RETRIES
+================================================================================
+
+DEBUG TASK
+  Jobs never run, run twice, get stuck, ignore caps/hours, or cancellation is
+  ignored by the worker.
+
+SCOPE
+  src/server/jobs.server.ts, src/functions/jobs.functions.ts,
+  src/routes/api/worker/$action.ts, src/server/stats.server.ts,
+  src/server/workers.server.ts, worker/__main__.py, worker/runner.py.
+
+VERIFY
+  - ensureScheduledJobs respects: enabled, working days, working hours,
+    runs_per_day spacing, hashtag-mode min_hours_between_runs, paused accounts,
+    and the worker_enabled service setting.
+  - claimNextJob uses SKIP LOCKED and increments attempts atomically.
+  - Requeue: running/awaiting_code older than 30 min; check max_attempts so a
+    crashed job cannot retry forever.
+  - cancelJob/cancelActiveJobsForAccount: worker checks job status before each
+    action and aborts; a canceled job is never completed later.
+  - Progress never decreases; 100 only on success.
+  - complete/fail are idempotent and reject jobs in a terminal state.
+  - Verification/security states do not leave the job "running" forever.
+  - A finished job updates account last_run_at, stats and logs exactly once.
+
+KNOWN FAILURES
+  - Attempts exceed max_attempts (claim has no cap check).
+  - Stale job stays running because only the "schedule" action requeues.
+  - Double execution after a worker restarts mid-job.
+  - Cancellation ignored during a long InstaPy phase.
+  - Scheduled job created for a paused/disabled account.
+  - Two jobs for the same account at once.
+
+DIAGNOSTICS
+  SELECT status, count(*) FROM jobs GROUP BY status;
+  SELECT id, type, status, attempts, max_attempts, locked_at, locked_by,
+         updated_at FROM jobs ORDER BY updated_at DESC LIMIT 10;
+  SELECT name, status, last_heartbeat_at FROM workers;
+
+DELIVERABLE
+  A state-machine table (allowed transitions + who performs them) and fixes
+  for any illegal transition or unbounded retry.
+
+
+================================================================================
+ PROMPT 10 - WORKER HTTP API (/api/worker/*)
+================================================================================
+
+DEBUG TASK
+  The worker gets 401/404/500, receives the wrong payload, or can mutate jobs
+  it should not.
+
+SCOPE
+  src/routes/api/worker/$action.ts, src/server/jobs.server.ts,
+  src/server/logs.server.ts, src/server/workers.server.ts,
+  src/server/stats.server.ts, src/lib/env.server.ts, worker/api.py.
+
+VERIFY
+  - Bearer token check is constant-time-ish, rejects missing/wrong tokens, and
+    applies to every action.
+  - Actions: heartbeat, schedule, claim, request-code, code, security-check,
+    verification-pending, verification-cleared, progress, status, events,
+    complete, fail.
+  - claim returns job + account (username, proxyUrl, encrypted credentials) and
+    nothing else sensitive.
+  - events ingestion is batched, bounded (MAX_EVENTS) and deduplicated enough
+    to avoid log floods.
+  - progress is clamped 0..100 and cannot move backwards.
+  - complete/fail validate ownership by worker/lock and terminal state.
+  - Errors return JSON with a stable shape; no stack traces.
+  - Long requests do not block the dev server (no sync file I/O).
+
+KNOWN FAILURES
+  - 404 because the request hit an old server or wrong path.
+  - complete after cancel resurrects a canceled job.
+  - events payload larger than the JSON limit.
+  - Missing account row for a job -> worker runs with undefined credentials.
+
+DELIVERABLE
+  An action-by-action contract table (input, auth, side effect, idempotency).
+
+
+================================================================================
+ PROMPT 11 - PYTHON WORKER CORE (poll, config, api, crypto, events)
+================================================================================
+
+DEBUG TASK
+  The worker cannot start, cannot decrypt, loses events, or spins on errors.
+
+SCOPE
+  worker/__main__.py, config.py, api.py, crypto.py, events.py, __init__.py,
+  worker/requirements.txt, .env.example.
+
+VERIFY
+  - config loads repo-root .env, validates required keys, and fails loudly.
+  - crypto matches the web format v1.<iv>.<ciphertext>.<tag>, unpadded base64url,
+    AES-256-GCM; tampering fails.
+  - api sets Authorization: Bearer, timeouts, retries only where safe, and
+    surfaces non-2xx with the server message.
+  - __main__ loop: heartbeat -> claim -> run -> complete/fail; backoff on empty
+    queue; SIGINT/SIGTERM finishes the current job then exits.
+  - A failing job is reported once, and the worker continues.
+  - events handler classifies InstaPy log lines, batches, flushes on completion,
+    and does not leak between accounts (Settings.loggers reset).
+  - No secret is logged.
+
+KNOWN FAILURES
+  - Key mismatch -> InvalidTag (redact).
+  - Token with whitespace/newline -> 401.
+  - Worker exits on an API hiccup.
+  - Event buffer unbounded or dropped silently at MAX_EVENTS.
+  - Zombie geckodriver / Firefox after a WebDriverException.
+  - Duplicate workers with the same WORKER_NAME overwrite heartbeats.
+
+DIAGNOSTICS
+  .venv/bin/python -m py_compile worker/*.py
+  .venv/bin/python -c "import worker, sys; print(sys.version)"
+  .venv/bin/python -m pytest instapy-00/tests -q -k worker
+
+DELIVERABLE
+  A startup/decrypt/event checklist with logs proving each step.
+
+
+================================================================================
+ PROMPT 12 - RUNNER, INSTAPY WIRING, PHASES AND PROGRESS
+================================================================================
+
+DEBUG TASK
+  A growth job runs the wrong phases, ignores settings, never finishes, or
+  reports wrong counters.
+
+SCOPE
+  worker/runner.py, instapy-00/instapy/{instapy.py,relationship_tools.py,
+  util.py,settings.py}, instapy-00/hashtag_engagement.py, worker/README.md.
+
+VERIFY
+  - InstaPy is constructed from the payload only (no env leakage), with proxy,
+    headless, page-load settings, implicit wait and action delays.
+  - Login failure fails the job; verification/security challenges defer it.
+  - Phase order: unfollow_inactive (if enabled) -> unfollow_users -> engagement
+    phases; each phase guarded so one failure does not abort the rest.
+  - Per-run budgets = daily cap / runs_per_day (with sane fallbacks) and cannot
+    exceed hourly/daily caps.
+  - Progress mapping: 0-60 login/prep, 60-99 phases, 100 on success; monotonic.
+  - Cancellation checked between phases and (where possible) inside them.
+  - Counters read from InstaPy instance are mapped exactly once to
+    complete(report) and to activity events.
+  - Settings.loggers[username] is cleared before and after the run.
+  - Action delays apply to likes, comments, follows, unfollows, story pauses.
+
+KNOWN FAILURES
+  - Missing/renamed InstaPy attribute (silent getattr default 0).
+  - Phase order changes break the progress bar or budget.
+  - A long phase exceeds maxRunMinutes and cancellation is never checked.
+  - Unfollow phases run after engagement (starved).
+  - Counter double-counting (story/comment likes share the like quota).
+  - Logger handler leaks between accounts.
+
+DIAGNOSTICS
+  .venv/bin/python -m pytest instapy-00/tests -q
+  .venv/bin/python -m py_compile worker/runner.py
+  Run a synthetic job with WORKER_HEADLESS=true only with permission.
+
+DELIVERABLE
+  A phase-by-phase map (name, budget, progress slot, failure mode) and fixes
+  for wrong ordering, budget or counters.
+
+
+================================================================================
+ PROMPT 13 - UNFOLLOW SYSTEM DEEP DIVE (3-day + inactive)
+================================================================================
+
+DEBUG TASK
+  Users who never followed back are not unfollowed after the configured window,
+  inactive accounts are never unfollowed, or the run ignores caps/settings.
+
+SCOPE
+  worker/runner.py (_unfollow_inactive, _restrict_unfollowed, _run_growth,
+  _run_hashtag_engagement, current_unfollow_budget, _followed_pool_usernames),
+  instapy-00/instapy/relationship_tools.py (get_profile_activity),
+  instapy-00/instapy/instapy.py (unfollow_users),
+  instapy-00/instapy/util.py (follow_restriction),
+  src/db/schema.ts, src/lib/schemas.ts, src/server/settings.server.ts,
+  src/server/jobs.server.ts (GrowthPayload),
+  src/routes/_authenticated/settings.tsx, worker/README.md,
+  instapy-00/tests/test_worker_unfollow.py, test_unfollow_util.py,
+  test_relationship_tools.py.
+
+VERIFY - NON-FOLLOWERS
+  - unfollowAfterDays flows UI -> DB -> payload -> worker unchanged.
+  - Both modes pass unfollow_after in SECONDS:
+      unfollow_after = unfollow_after_days * 24 * 60 * 60
+  - Classic mode passes style="FIFO"; hashtag mode uses the same semantics.
+  - InstaPy's unfollow_users receives the custom list correctly and does not
+    fall back to a different window.
+  - Accounts newer than the window, or that followed back, are kept.
+  - The daily/hourly unfollow cap is respected.
+
+VERIFY - INACTIVE
+  - inactiveUnfollowEnabled off -> zero web-API calls and zero unfollows.
+  - Candidates come from InstaPy's followed-pool CSV, shuffled and capped by
+    inactiveScanLimit; manual follows outside the pool are not swept.
+  - get_profile_activity uses Instagram's web API, handles missing media,
+    private/deleted accounts and rate limits; unknown profiles are skipped.
+  - No posts OR newest post older than inactiveDays -> unfollow; otherwise keep.
+  - The account is unfollowed via the same budgeted path, then written to the
+    follow restriction list.
+  - A failed lookup never counts as "inactive".
+
+VERIFY - SHARED
+  - When both rules are enabled, the remaining budget is split (50/50) and the
+    total never exceeds the daily/hourly cap.
+  - Unfollow phases run BEFORE engagement in both modes.
+  - Progress and task lists include the inactive phase only when enabled.
+  - Settings card saves/reloads all three inactive fields; defaults are
+    false / 90 / 40 and exist in the live DB.
+  - Tests cover: classic seconds conversion, FIFO style, followed-pool window,
+    empty activity, old activity, unknown profile, cap split.
+
+KNOWN FAILURES
+  - Days passed where seconds expected (classic bug, keep fixed).
+  - unfollow_after ignored because custom_list/param combination is wrong.
+  - Inactive toggle saved in UI but missing from GrowthPayload.
+  - Migration added columns with the wrong default (true, 0, null).
+  - Web API call per candidate without a timeout -> run hangs.
+  - Post-unfollow re-follow churn because restriction was not written.
+  - Unfollow budget spent twice (inactive + non-followers) above the cap.
+  - Scanning the same first N pool rows every run (no shuffle).
+
+DIAGNOSTICS
+  .venv/bin/python -m pytest instapy-00/tests -q -k "unfollow or relationship"
+  npm run db:sql -- "select account_id, unfollow_after_days,
+    inactive_unfollow_enabled, inactive_days, inactive_scan_limit,
+    max_unfollows_hourly, unfollows_per_day from growth_settings"
+  grep -n "unfollow_after" worker/runner.py instapy-00/instapy/instapy.py
+  A real run only with permission; otherwise assert payload propagation and
+  unit-test the selection logic with fixtures.
+
+DELIVERABLE
+  A truth table for both rules (enabled/disabled x days x budget) and a
+  verification log proving the payload, the InstaPy call and the DB defaults.
+
+
+================================================================================
+ PROMPT 14 - GROWTH SETTINGS UI AND PAYLOAD PLUMBING
+================================================================================
+
+DEBUG TASK
+  Saving settings appears to work but the worker uses old values, or fields are
+  missing/mislabeled between modes.
+
+SCOPE
+  src/routes/_authenticated/settings.tsx, src/functions/settings.functions.ts,
+  src/server/settings.server.ts, src/lib/schemas.ts, src/db/schema.ts,
+  src/server/jobs.server.ts (buildGrowthPayload / GrowthPayload),
+  worker/runner.py (_setting_int and payload reads).
+
+VERIFY
+  - The settings page renders per account, defaults correctly, and saves via a
+    single validated mutation.
+  - The shared "Unfollowing" card shows unfollow_after_days (default 3) and the
+    inactive toggle/days/scan limit; it applies to BOTH modes.
+  - Mode switch hides/shows only mode-specific controls without losing values.
+  - Every field in the UI exists in growthSettingsSchema and in the DB column.
+  - buildGrowthPayload copies every field the worker reads; no field is
+    silently defaulted on the worker side because it was missing.
+  - Reload after save shows the saved values (round-trip).
+  - Numeric fields clamp to sensible ranges on the server, not only in the UI.
+  - Dirty-state/error feedback is accurate; failed save does not show success.
+
+KNOWN FAILURES
+  - UI field added without DB column -> silent ignore.
+  - DB column added without payload mapping -> worker uses default.
+  - Mode-specific field reset on mode switch.
+  - Save success toast shown before the mutation resolves.
+  - RTL numeric inputs reversed; min/max validation only client-side.
+  - "Unfollowing" card duplicated with divergent values per mode.
+
+DELIVERABLE
+  A field-by-field table: UI -> zod -> DB -> payload -> worker, with any gap
+  fixed, plus a save/reload screenshot or HTTP evidence for both modes.
+
+
+================================================================================
+ PROMPT 15 - TARGETS (HASHTAGS, USERNAMES, LOCATIONS)
+================================================================================
+
+DEBUG TASK
+  Targets cannot be added/removed/toggled, duplicates appear, or the worker
+  ignores them.
+
+SCOPE
+  src/server/targets.server.ts, src/functions/targets.functions.ts,
+  src/lib/schemas.ts, src/routes/_authenticated/targets.tsx,
+  src/server/jobs.server.ts (resolveActiveTargets usage), worker/runner.py.
+
+VERIFY
+  - addTarget validates kind + value (normalize #, @, whitespace), enforces
+    ownership and uniqueness per account/kind.
+  - removeTarget/toggleTarget enforce ownership.
+  - Disabled targets are not sent to the worker.
+  - Empty target list has a clear empty state and does not silently run an
+    empty job.
+  - Location targets are used only by classic mode; hashtags/usernames by the
+    correct phases.
+  - Counts and ordering are stable.
+
+KNOWN FAILURES
+  - Duplicate hashtags with/without #.
+  - Username target stored with @ and never matched.
+  - Toggle updates the wrong row (missing accountId filter).
+  - Worker receives targets for another account.
+
+DELIVERABLE
+  CRUD test plan and a payload sample proving only active, normalized targets
+  reach the worker.
+
+
+================================================================================
+ PROMPT 16 - ACTIVITY LOGS, EVENTS AND DAILY STATS
+================================================================================
+
+DEBUG TASK
+  The live log is empty/noisy, actions are misclassified, or daily stats drift.
+
+SCOPE
+  worker/events.py, src/routes/api/worker/$action.ts (events),
+  src/server/logs.server.ts, src/server/stats.server.ts,
+  src/routes/_authenticated/logs.tsx, src/components/recent-jobs-card.tsx,
+  src/db/schema.ts (activity_logs, account_stats_daily).
+
+VERIFY
+  - Events are batched, capped, and flushed before completion.
+  - Classification maps InstaPy log lines to action types correctly (like,
+    follow, unfollow, comment, story, login, info, warning, error).
+  - Deduplication/ordering: no duplicate rows for one action.
+  - Daily stats increment exactly once per action and are scoped per account +
+    date in the account timezone.
+  - Log pagination/count is consistent and stable.
+  - Errors are visible (warning/error) without flooding the UI.
+  - Logs never contain credentials, cookies or full proxy URLs.
+
+KNOWN FAILURES
+  - Regex classification misses new InstaPy messages.
+  - Event buffer drops silently at MAX_EVENTS.
+  - Stats double-counted when a job is retried.
+  - Timezone mismatch puts actions on the wrong day.
+  - Logs page shows stale data after a job (no invalidation).
+
+DELIVERABLE
+  Sample event -> row mapping, plus correctness evidence for one synthetic job.
+
+
+================================================================================
+ PROMPT 17 - STATS, DASHBOARD AND ANALYTICS
+================================================================================
+
+DEBUG TASK
+  Dashboard cards/numbers are wrong or stale, charts mislead, or the page is
+  slow/polls forever.
+
+SCOPE
+  src/server/stats.server.ts, src/server/analytics.server.ts,
+  src/functions/analytics.functions.ts, src/routes/_authenticated/dashboard.tsx,
+  analytics.tsx, src/components/charts.tsx, src/components/ui.tsx (StatCard).
+
+VERIFY
+  - Counts derive from the source of truth (jobs, logs, daily stats, account)
+    and agree with SQL.
+  - Time windows and timezone (account tz) are applied consistently.
+  - Charts handle empty data, single point and long ranges without NaN.
+  - Sparkline/trend values are ordered by date ascending.
+  - Polling: 3s while a job is active, 15s idle, only when the tab is visible;
+    stops on unmount; no request storm.
+  - The dashboard loader does not run heavy queries on every poll.
+  - Follower/following trends use profile snapshots, not guesses.
+
+KNOWN FAILURES
+  - bigint counts rendered as strings or NaN.
+  - "today" computed in server UTC instead of account timezone.
+  - Trend chart re-sorted incorrectly.
+  - Poll interval recreated on every render (new timer each time).
+  - Dashboard shows a forever-running job because it never refreshes state.
+
+DELIVERABLE
+  SQL-vs-UI number table for one account and a note on polling behavior.
+
+
+================================================================================
+ PROMPT 18 - ADMIN PANEL AND SERVICE SETTINGS
+================================================================================
+
+DEBUG TASK
+  Admins cannot manage users/accounts/jobs, or global switches do not apply.
+
+SCOPE
+  src/routes/_authenticated/admin*.tsx, src/server/admin.server.ts,
+  src/server/service.server.ts, src/functions/admin.functions.ts,
+  src/lib/schemas.ts, src/db/schema.ts (service_settings).
+
+VERIFY
+  - All admin routes and server fns require admin (middleware, not UI hiding).
+  - User actions (suspend/activate) are idempotent and take effect on the next
+    request; suspended sessions are rejected.
+  - Account actions and forceJobAction are scoped and safe.
+  - worker_enabled / maintenance_mode / registration_open actually gate the
+    scheduler, signup and UI.
+  - max_accounts_per_user is enforced server-side.
+  - Default caps update new accounts only (or migrate existing rows
+    intentionally).
+  - Admin overview counts match SQL.
+
+KNOWN FAILURES
+  - Global switch saved but not read by ensureScheduledJobs.
+  - Admin can act on a nonexistent id without a clear error.
+  - Killing a running job leaves the worker mid-action.
+  - Registration still open when the setting is off.
+  - Pagination/order unstable.
+
+DELIVERABLE
+  A settings-effect matrix (setting -> enforced where -> verified how).
+
+
+================================================================================
+ PROMPT 19 - SHARED UI: SHELL, THEME, I18N, RTL, RESPONSIVE
+================================================================================
+
+DEBUG TASK
+  Layout breaks, RTL/LTR flips incorrectly, text is untranslated, mobile
+  overflows, or theme flickers.
+
+SCOPE
+  src/components/*.tsx (app-shell, ui, loading, charts, cards, forms),
+  src/theme.tsx, src/lib/i18n.ts, i18n-react.tsx, theme-mode*.ts,
+  timezone*.ts, now-react.tsx, src/styles.css, src/routes/__root.tsx,
+  public/favicon.svg.
+
+VERIFY
+  - Every visible string has fa + en; no hardcoded English in JSX except
+    proper nouns.
+  - dir="rtl"/"ltr" is applied at the shell; icons/chevrons mirror correctly.
+  - Numbers, dates and relative times use the account/user timezone and locale.
+  - Layouts are responsive at 1440 and 390; no horizontal scroll; tables and
+    long usernames wrap/truncate.
+  - Dark/light theme has no flash on first paint (cookie is read server-side).
+  - Focus states and keyboard navigation work on primary actions.
+  - External images (avatars) have fallbacks; broken URLs do not collapse the
+    card.
+  - Form controls keep values across polling/invalidation.
+  - No console warnings (hydration mismatch, nesting, key errors).
+
+KNOWN FAILURES
+  - Hydration mismatch from Date/random rendering during SSR.
+  - Hardcoded LTR margins instead of logical properties.
+  - Persian digits vs Latin digits inconsistency.
+  - Chart labels overlapping on mobile.
+  - Avatar 404 loops.
+
+DELIVERABLE
+  Desktop + mobile screenshots for changed pages and a fa/en string audit.
+
+
+================================================================================
+ PROMPT 20 - INSTAGRAM VERIFICATION CODE AND SECURITY-CHECK FLOWS
+================================================================================
+
+DEBUG TASK
+  A challenge never reaches the UI, the code is rejected, or the job stays
+  stuck after verification.
+
+SCOPE
+  src/server/jobs.server.ts (requestJobVerification, markJob*, clearJob,
+  submitJobVerification, job_challenges), src/routes/api/worker/$action.ts,
+  src/components/verification-code-form.tsx,
+  verification-progress-card.tsx, security-check-card.tsx,
+  src/routes/_authenticated/accounts.$accountId.tsx, worker/runner.py
+  (_verification_code, _defer_security_check, _challenge_*), worker/api.py.
+
+VERIFY
+  - request-code sets job awaiting_code, account verification_required, and a
+    15-minute window; duplicate requests are idempotent.
+  - The UI shows the form only for the right job/account and submits once.
+  - submitJobVerification validates ownership, code format and expiry; a wrong
+    code returns a clear error without consuming the window incorrectly.
+  - The worker polls/wait_for_code, resumes or fails deterministically.
+  - Security check (checkpoint) screenshots/state are surfaced and cleared.
+  - Expiry moves the job to failed (or queued, per design) and clears the
+    account flag.
+  - Cancel during awaiting_code cleans up state.
+
+KNOWN FAILURES
+  - Job stuck running while the UI shows nothing.
+  - Account flag left true after completion/failure.
+  - Code accepted for another user/job.
+  - Expired code path never runs (no scheduler).
+  - Multiple worker requests overwrite the challenge row.
+
+DELIVERABLE
+  A state diagram for awaiting_code/security_check and fixes for stuck states.
+
+
+================================================================================
+ PROMPT 21 - ROUTING, SSR, BUILD, GENERATED FILES
+================================================================================
+
+DEBUG TASK
+  A route 404s, SSR data leaks, the build fails, or the generated route tree is
+  stale.
+
+SCOPE
+  src/routes/**, src/routeTree.gen.ts (generated), src/router.tsx,
+  src/routes/__root.tsx, src/start.ts, tsr.config.json, vite.config.ts,
+  public/, .output/.
+
+VERIFY
+  - File-based routes follow the naming conventions ($param, _authenticated,
+    api/), and routeTree.gen.ts is regenerated by dev/build, never hand-edited.
+  - Root loaders provide session/i18n/theme/timezone without leaking secrets.
+  - Not-found and error components render in both languages.
+  - SSR output does not include credentials or server-only data.
+  - Build (`npm run build`) and `npm start` work; the built server uses .env.
+  - Static assets (favicon) resolve; no 404 noise.
+  - Redirects preserve the intended target and avoid loops.
+
+KNOWN FAILURES
+  - Stale routeTree after adding/removing a route.
+  - Server-only import in a client component.
+  - Absolute URL assumptions (APP_ORIGIN) in dev.
+  - Build succeeds but runtime fails on missing env.
+
+DELIVERABLE
+  A route inventory (path -> auth -> loader -> components) and build evidence.
+
+
+================================================================================
+ PROMPT 22 - END-TO-END JOB LIFECYCLE (integration debug)
+================================================================================
+
+DEBUG TASK
+  Something works in isolation but fails when browser + server + worker run
+  together.
+
+SCOPE
+  everything in the flow: enqueue (src/functions/jobs.functions.ts) ->
+  jobs table -> worker claim (worker/__main__.py) -> runner phases ->
+  events/progress -> complete/fail -> stats/logs -> UI refresh.
+
+VERIFY (use a safe account or explicit permission)
+  1. Enqueue growth_run; payload snapshot matches current settings.
+  2. Worker claims exactly once; locked_by/locked_at set; attempts=1.
+  3. Progress visible in the account page within one poll interval.
+  4. Events appear in the live log and daily stats.
+  5. Cancel from the UI stops the worker before the next action.
+  6. Completion sets status succeeded, progress 100, counters, last_run_at,
+     and clears verification flags.
+  7. A forced failure sets failed with a user-readable error and no retry
+     storm.
+  8. The next scheduled run respects spacing and caps.
+  9. Restarting the worker mid-job requeues after the stale window rather than
+     duplicating work.
+
+KNOWN FAILURES
+  - Payload snapshot taken after settings change.
+  - Progress reported but job row stale.
+  - Canceled job completed anyway.
+  - Events lost at completion.
+  - Account card not invalidated after completion.
+  - Worker crash leaves running job with no requeue.
+
+DELIVERABLE
+  A timestamped trace of one full lifecycle with SQL/log/HTTP evidence.
+
+
+================================================================================
+ PROMPT 23 - PERFORMANCE, POLLING, MEMORY AND OBSERVABILITY
+================================================================================
+
+DEBUG TASK
+  Pages feel slow/hang, tabs freeze, memory grows, logs are unusable, or the
+  server is overloaded.
+
+SCOPE
+  dev server, src/routes/_authenticated/dashboard.tsx,
+  accounts.$accountId.tsx, src/lib/now-react.tsx,
+  src/components/charts.tsx, src/server/analytics.server.ts,
+  src/server/logs.server.ts, worker/events.py, vite.config.ts.
+
+VERIFY
+  - Server response times: /, /login, /dashboard, /accounts, /settings,
+    /targets, /analytics, /logs < 1s warm; first compile is acceptable.
+  - Client heap stable over 3-5 minutes on the dashboard (no unbounded growth);
+    DOM node count stable.
+  - Polling intervals are correct and cleaned up; no overlapping intervals;
+    no polling in hidden tabs.
+  - Analytics queries are indexed/bounded; no full-table scans on large logs.
+  - The log file does not grow without bound; noisy client console piping is
+    disabled.
+  - Multi-tab: 12 tabs load without hanging (see 0.11.B).
+  - Watcher count and file descriptors stay low.
+  - A stuck worker/gear process is visible in ps and documented.
+
+KNOWN FAILURES
+  - Devtools SSE per tab (fixed).
+  - Interval recreated each render -> request storm.
+  - Router.invalidate on every poll refetching heavy loaders.
+  - Analytics scanning activity_logs unbounded.
+  - System swap exhaustion mistaken for an app bug (check free/swap/iostat).
+
+DIAGNOSTICS
+  curl -s -o /dev/null -w '%{http_code} %{time_total}\n' <url>
+  ps -o pid,rss,etime,args -p <dev pid>
+  free -h; vmstat 1 3; ss -tan | grep ':3000'
+  In the browser: performance.memory, resource timings, DOM node count.
+
+DELIVERABLE
+  Before/after numbers and a clear separation between app cost and OS pressure.
+
+
+================================================================================
+ PROMPT 24 - SECURITY REVIEW (focused audit)
+================================================================================
+
+DEBUG TASK
+  Find credential leaks, authz gaps, injection, CSRF/SSRF, secret exposure.
+
+SCOPE
+  src/lib/crypto.server.ts, password.server.ts, session.server.ts, start.ts,
+  auth-middleware.ts, src/server/*.ts, src/routes/api/worker/$action.ts,
+  worker/crypto.py, worker/config.py, .env.example, .githooks/pre-commit,
+  drizzle migrations.
+
+VERIFY
+  - No secret in logs, errors, API responses or client bundles.
+  - Server functions validate + authorize every input; no IDOR.
+  - Worker token compared safely and never echoed.
+  - Credentials encryption uses a random IV per encryption and authenticated
+    tags; key length is validated.
+  - Proxy URLs are validated and redacted in logs.
+  - CSRF: state-changing browser requests require a matching Origin.
+  - SQL is parameterized (Drizzle); no string-built SQL with user input.
+  - SSRF: only http/https proxies; Instagram URLs are constructed, not fetched
+    from user input.
+  - Rate limits/exponential backoff on login and worker endpoints where
+    relevant.
+  - Admin bootstrap (ADMIN_EMAILS) cannot be abused by an unverified signup.
+  - Dependencies: no known-critical versions; note if audit is unavailable.
+
+DELIVERABLE
+  Findings table: severity, file:line, exploit sketch, fix, verification.
+  Do not run exploits against live Instagram accounts.
+
+
+================================================================================
+ PROMPT 25 - DATA REPAIR AND SAFE MIGRATION
+================================================================================
+
+DEBUG TASK
+  Existing rows are inconsistent after a feature change (defaults, modes,
+  orphan settings, stuck jobs, stale flags).
+
+SCOPE
+  live DB, drizzle/0012_loose_clint_barton.sql, src/db/schema.ts,
+  scripts/*.mjs, worker/runner.py defaults.
+
+VERIFY
+  - Identify affected rows first with SELECT and counts.
+  - Back up or export the affected tables before UPDATE.
+  - Repairs are idempotent and scoped (WHERE ...), never blanket UPDATE with no
+    filter.
+  - Common repairs:
+      * growth_settings missing rows for accounts
+      * unfollow_after_days legacy 7 -> 3 (only where intended)
+      * inactive columns NULL -> false / 90 / 40
+      * jobs stuck running older than 30 min -> requeue or fail with reason
+      * accounts verification_required without an active challenge -> clear
+      * mode invalid/empty -> hashtag_engagement
+  - After repair, run the read-only verification queries and the app.
+  - Document how to roll back (or that a backup exists).
+
+RULES
+  Ask before any UPDATE/DELETE that touches user data. Never run
+  db:local:reset. Never re-run all migrations on a pushed DB.
+
+DELIVERABLE
+  The exact SQL used, before/after counts, and a rollback note.
+
+
+================================================================================
+ PROMPT 26 - TESTS AND REGRESSION MATRIX
+================================================================================
+
+DEBUG TASK
+  Ensure fixes are covered and nothing else broke.
+
+SCOPE
+  instapy-00/tests/*, worker tests, package scripts, CI/hooks.
+
+VERIFY
+  - Python suite: .venv/bin/python -m pytest instapy-00/tests -q
+    (current expectation: all tests pass; report the exact count).
+  - Worker-specific tests exist for: classic unfollow seconds + FIFO, followed-
+    pool window, inactive selection, profile activity parsing, event
+    classification, challenge flows.
+  - Add a regression test for every fixed bug where practical.
+  - TypeScript has no unit test runner; rely on typecheck + build + E2E checks.
+  - Regression matrix (run manually):
+      [ ] signup -> login -> logout
+      [ ] create account -> settings -> targets
+      [ ] save settings both modes -> reload
+      [ ] enqueue login_check / account_sync -> worker -> UI
+      [ ] cancel job
+      [ ] inactive toggle on -> payload contains it -> off restores
+      [ ] unfollow_after_days 3 in DB, payload, worker call
+      [ ] RTL + LTR, mobile + desktop
+      [ ] 12-tab load, no watcher errors
+      [ ] build + start
+
+DELIVERABLE
+  Test output and the filled regression matrix; list any skipped item and why.
+
+
+================================================================================
+ PROMPT 27 - FINAL SWEEP AND REPORT
+================================================================================
+
+DEBUG TASK
+  Close the audit, prove the repo is healthy, and leave a precise report.
+
+SCOPE
+  everything.
+
+PROCEDURE
+  1. Run the full verification matrix (0.14).
+  2. Re-read every diff you made; remove debug code, TODOs and stray files.
+  3. Confirm no secrets in the diff or logs.
+  4. Confirm the sweep log has a verdict for every area A-Z.
+  5. Produce the final report (0.20) with:
+       - scope and commit state
+       - reproduced symptoms
+       - fixes with severity + evidence
+       - deferred items and why
+       - verification output
+       - risk notes before deploy
+  6. State clearly whether the working tree is committed or not, and list the
+     changed files.
+
+ACCEPTANCE
+  A reviewer can reproduce every claim from the report without asking
+  questions, and the app passes 0.14 on a clean restart.
+
+
+================================================================================
+ APPENDIX A - COMMAND CHEAT SHEET
+================================================================================
+
+  # Server / build
+  npm run dev
+  npm run build
+  npm run typecheck
+  npx biome check <files>
+  npm run check
+  npm start
+
+  # Database
+  npm run db:local:status
+  npm run db:local:start
+  npm run db:sql -- "select 1"
+  npm run db:push
+  npm run db:ui
+
+  # Python / worker
+  npm run worker
+  .venv/bin/python -m py_compile worker/*.py instapy-00/instapy/*.py
+  .venv/bin/python -m pytest instapy-00/tests -q
+  .venv/bin/python -m pytest instapy-00/tests -q -k "unfollow or relationship"
+  .venv/bin/python -c "import instapy, sys; print(sys.executable)"
+
+  # Runtime checks
+  curl -s -o /dev/null -w '%{http_code} %{time_total}\n' http://localhost:3000/
+  ss -ltnp | grep -E ':(3000|5433|4206)\b'
+  pgrep -af "[g]rowth/node_modules/.bin/vite dev"
+  grep -c "file watcher error" <dev log>
+  free -h; uptime; vmstat 1 3
+
+================================================================================
+ APPENDIX B - READ-ONLY SQL SNIPPETS
+================================================================================
+
+  -- schema drift
+  SELECT table_name, column_name, data_type, column_default, is_nullable
+    FROM information_schema.columns
+    WHERE table_schema = 'public'
+    ORDER BY table_name, ordinal_position;
+
+  -- enums
+  SELECT t.typname, e.enumlabel
+    FROM pg_type t JOIN pg_enum e ON e.enumtypid = t.oid
+    WHERE t.typname IN ('job_status','account_status','growth_mode')
+    ORDER BY t.typname, e.enumsortorder;
+
+  -- settings sanity
+  SELECT g.account_id, g.mode, g.enabled, g.unfollow_enabled,
+         g.unfollow_after_days, g.inactive_unfollow_enabled, g.inactive_days,
+         g.inactive_scan_limit, g.max_unfollows_hourly, g.unfollows_per_day
+    FROM growth_settings g ORDER BY g.account_id;
+
+  -- jobs health
+  SELECT status, count(*) FROM jobs GROUP BY status ORDER BY 2 DESC;
+  SELECT id, type, status, attempts, max_attempts, locked_at, locked_by,
+         updated_at FROM jobs
+   WHERE status IN ('running','awaiting_code','queued')
+   ORDER BY updated_at DESC;
+
+  -- workers
+  SELECT name, status, current_job_id, last_heartbeat_at FROM workers;
+
+  -- accounts / profile sync
+  SELECT id, username, status, followers, following, posts,
+         profile_synced_at, last_run_at, last_error
+    FROM instagram_accounts ORDER BY created_at;
+
+  -- orphan settings / accounts
+  SELECT a.id FROM instagram_accounts a
+    LEFT JOIN growth_settings g ON g.account_id = a.id
+   WHERE g.id IS NULL;
+
+================================================================================
+ APPENDIX C - REGRESSION MATRIX (copy into the report)
+================================================================================
+
+  CHECK | RESULT | EVIDENCE
+  ------+--------+---------
+  typecheck                     |
+  biome (touched files)         |
+  build                         |
+  py_compile                    |
+  pytest                        |
+  db schema vs code             |
+  / /login /dashboard 200       |
+  /accounts /settings 200       |
+  /targets /analytics /logs 200 |
+  admin routes gated            |
+  console errors (each page)    |
+  desktop 1440 layout           |
+  mobile 390 layout             |
+  RTL layout                    |
+  settings save/reload          |
+  inactive payload on/off       |
+  unfollow_after_days = 3       |
+  worker heartbeat              |
+  synthetic job lifecycle       |
+  cancel job                    |
+  12-tab load                   |
+  watcher errors = 0            |
+
+================================================================================
+ APPENDIX D - FILE MAP (current)
+================================================================================
+
+  src/db/            schema.ts, index.ts
+  src/lib/           env, crypto, auth, session, password, schemas, i18n,
+                     theme-mode, timezone, now, use-mutation, utils,
+                     auth-middleware
+  src/server/        access, accounts, admin, analytics, jobs, logs, service,
+                     settings, stats, targets, workers
+  src/functions/     accounts, admin, analytics, jobs, logs, settings, targets
+  src/routes/        index, login, signup, __root, _authenticated/*, api/worker/$action
+  src/components/    account-picker, app-shell, charts, loading,
+                     login-status-card, recent-jobs-card, run-job-button,
+                     security-check-card, status-screens, ui,
+                     verification-code-form, verification-progress-card
+  src/               start.ts, router.tsx, routeTree.gen.ts, theme.tsx, styles.css
+  worker/            __main__.py, config.py, api.py, crypto.py, events.py, runner.py
+  instapy-00/        vendored InstaPy + hashtag_engagement.py + tests/
+  scripts/           pg-local.mjs, sql.mjs, db-ui.mjs
+  drizzle/           0000-0012 migrations + meta snapshots
+
+================================================================================
+ END OF DEBUG_PROMPTS02.txt
+================================================================================

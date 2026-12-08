@@ -25,7 +25,10 @@ export const Route = createRootRoute({
 					"Manage Instagram accounts, automate growth tasks with InstaPy, and track the results.",
 			},
 		],
-		links: [{ rel: "stylesheet", href: appCss }],
+		links: [
+			{ rel: "icon", href: "/favicon.svg", type: "image/svg+xml" },
+			{ rel: "stylesheet", href: appCss },
+		],
 	}),
 	beforeLoad: async () => {
 		const [session, lang, themeMode, timeZone] = await Promise.all([

@@ -1,15 +1,21 @@
-import { count, desc, eq, gte, ilike, inArray, or } from "drizzle-orm";
+import { and, count, desc, eq, gte, ilike, inArray, or } from "drizzle-orm";
 
 import {
 	accountStatsDaily,
 	getDb,
+	growthSettings,
 	instagramAccounts,
 	type Job,
+	jobChallenges,
 	jobs,
 	type Profile,
 	profiles,
 } from "@/db";
-import { countJobsByStatus } from "./jobs.server";
+import {
+	cancelActiveJobsForAccount,
+	countJobsByStatus,
+	syncAccountVerificationStatus,
+} from "./jobs.server";
 import { listWorkers } from "./workers.server";
 
 export interface AdminOverview {
@@ -201,15 +207,54 @@ export async function applyAccountAction(
 	action: "pause" | "activate" | "reset_error",
 ): Promise<void> {
 	const db = getDb();
-	const patch =
-		action === "pause"
-			? { status: "paused" as const }
-			: { status: "active" as const, lastError: null };
 
-	await db
-		.update(instagramAccounts)
-		.set({ ...patch, updatedAt: new Date() })
-		.where(eq(instagramAccounts.id, accountId));
+	if (action === "reset_error") {
+		// Clearing the error must not silently un-pause an account an admin
+		// (or the owner) deliberately stopped.
+		await db
+			.update(instagramAccounts)
+			.set({ lastError: null, updatedAt: new Date() })
+			.where(eq(instagramAccounts.id, accountId));
+		return;
+	}
+
+	const paused = action === "pause";
+	const [account] = await db
+		.select({ userId: instagramAccounts.userId })
+		.from(instagramAccounts)
+		.where(eq(instagramAccounts.id, accountId))
+		.limit(1);
+
+	await db.transaction(async (tx) => {
+		await tx
+			.update(instagramAccounts)
+			.set({
+				status: paused ? "paused" : "active",
+				...(paused ? {} : { lastError: null }),
+				updatedAt: new Date(),
+			})
+			.where(eq(instagramAccounts.id, accountId));
+
+		// Keep the growth master switch in sync with the account status, the
+		// same way the owner-facing pause/resume does.
+		const updated = await tx
+			.update(growthSettings)
+			.set({ enabled: !paused, updatedAt: new Date() })
+			.where(eq(growthSettings.accountId, accountId))
+			.returning({ id: growthSettings.id });
+		if (updated.length === 0) {
+			await tx
+				.insert(growthSettings)
+				.values({ accountId, enabled: !paused })
+				.onConflictDoNothing();
+		}
+	});
+
+	// Pausing must stop a run that is already in flight; otherwise the
+	// worker keeps acting on an account the admin just stopped.
+	if (paused && account) {
+		await cancelActiveJobsForAccount(account.userId, accountId);
+	}
 }
 
 export async function forceJobAction(
@@ -217,29 +262,66 @@ export async function forceJobAction(
 	action: "retry" | "cancel",
 ): Promise<void> {
 	const db = getDb();
+
 	if (action === "cancel") {
-		await db
+		const canceled = await db
 			.update(jobs)
 			.set({
 				status: "canceled",
+				verificationCode: null,
+				verificationRequestedAt: null,
 				finishedAt: new Date(),
 				updatedAt: new Date(),
 			})
-			.where(eq(jobs.id, jobId));
+			.where(
+				and(
+					eq(jobs.id, jobId),
+					inArray(jobs.status, [
+						"queued",
+						"running",
+						"awaiting_code",
+						"security_check",
+					]),
+				),
+			)
+			.returning({ accountId: jobs.accountId });
+		const accountId = canceled[0]?.accountId;
+		if (accountId) {
+			await db.delete(jobChallenges).where(eq(jobChallenges.jobId, jobId));
+			await syncAccountVerificationStatus(accountId);
+		}
 		return;
 	}
-	await db
+
+	const retried = await db
 		.update(jobs)
 		.set({
 			status: "queued",
 			attempts: 0,
 			error: null,
+			progress: 0,
 			lockedAt: null,
 			lockedBy: null,
+			verificationCode: null,
+			verificationRequestedAt: null,
+			finishedAt: null,
 			scheduledFor: new Date(),
 			updatedAt: new Date(),
 		})
-		.where(eq(jobs.id, jobId));
+		// Never requeue a live job: the old worker is still acting and a
+		// second worker would claim the same account, producing two runs.
+		.where(
+			and(
+				eq(jobs.id, jobId),
+				inArray(jobs.status, ["failed", "canceled", "succeeded"]),
+			),
+		)
+		.returning({ accountId: jobs.accountId });
+	const accountId = retried[0]?.accountId;
+	if (accountId) {
+		await db.delete(jobChallenges).where(eq(jobChallenges.jobId, jobId));
+		await syncAccountVerificationStatus(accountId);
+	}
 }
 
 export async function countOpenJobs(): Promise<number> {

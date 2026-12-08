@@ -27,7 +27,12 @@ export async function addTarget(
 	await requireOwnedAccount(userId, input.accountId);
 	const db = getDb();
 
-	const normalized = input.value.replace(/^#+/, "").trim().toLowerCase();
+	// Accept a pasted "@username" or "#hashtag" as well as the bare value.
+	// Without this, a username target was stored as "@name" and every
+	// InstaPy navigation to /@name/ failed while the UI looked correct.
+	let normalized = input.value.trim().replace(/^[#@]+/, "");
+	if (input.kind !== "location") normalized = normalized.replace(/\s+/g, "");
+	normalized = normalized.toLowerCase();
 	if (!normalized) throw new Error("Target value is required");
 
 	const inserted = await db

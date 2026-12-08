@@ -123,6 +123,9 @@ type FormState = {
 	candidatesPerHashtag: number;
 	includeTopPosts: boolean;
 	unfollowAfterDays: number;
+	inactiveUnfollowEnabled: boolean;
+	inactiveDays: number;
+	inactiveScanLimit: number;
 	replyPercentage: number;
 	likeCommentsAccounts: number;
 	likeCommentsPosts: number;
@@ -301,6 +304,9 @@ function buildForm(settings: GrowthSettings): FormState {
 		candidatesPerHashtag: settings.candidatesPerHashtag,
 		includeTopPosts: settings.includeTopPosts,
 		unfollowAfterDays: settings.unfollowAfterDays,
+		inactiveUnfollowEnabled: settings.inactiveUnfollowEnabled,
+		inactiveDays: settings.inactiveDays,
+		inactiveScanLimit: settings.inactiveScanLimit,
 		replyPercentage: settings.replyPercentage,
 		likeCommentsAccounts: settings.likeCommentsAccounts,
 		likeCommentsPosts: settings.likeCommentsPosts,
@@ -564,6 +570,9 @@ function SettingsForm({
 					candidatesPerHashtag: form.candidatesPerHashtag,
 					includeTopPosts: form.includeTopPosts,
 					unfollowAfterDays: form.unfollowAfterDays,
+					inactiveUnfollowEnabled: form.inactiveUnfollowEnabled,
+					inactiveDays: form.inactiveDays,
+					inactiveScanLimit: form.inactiveScanLimit,
 					replyPercentage: form.replyPercentage,
 					likeCommentsAccounts: form.likeCommentsAccounts,
 					likeCommentsPosts: form.likeCommentsPosts,
@@ -978,6 +987,79 @@ function SettingsForm({
 					</CardBody>
 				</Card>
 
+				<Card>
+					<CardHeader
+						title={t({ fa: "لغو دنبال کردن", en: "Unfollowing" })}
+						description={t({
+							fa: "قواعد حذف حساب‌هایی که دنبال می‌کنید. این تنظیمات در هر دو حالت رشد اعمال می‌شوند.",
+							en: "Rules for removing accounts you follow. These apply to both growth modes.",
+						})}
+					/>
+					<CardBody>
+						<Stack spacing={3}>
+							<Grid columns={3}>
+								<NumberField
+									label={t({
+										fa: "لغو فالو پس از چند روز",
+										en: "Unfollow non-followers after (days)",
+									})}
+									hint={t({
+										fa: "حساب‌هایی که این تعداد روز دنبالشان کرده‌اید و دنبال شما نکرده‌اند حذف می‌شوند. صفر این قاعده را خاموش می‌کند.",
+										en: "Accounts you have followed this long who never followed back are removed. Zero disables the rule.",
+									})}
+									value={form.unfollowAfterDays}
+									max={365}
+									onChange={(value) => patch({ unfollowAfterDays: value })}
+								/>
+								<NumberField
+									label={t({
+										fa: "غیرفعال پس از چند روز",
+										en: "Inactive after (days)",
+									})}
+									hint={t({
+										fa: "حسابی که آخرین پستش قدیمی‌تر از این باشد غیرفعال محسوب می‌شود.",
+										en: "An account whose newest post is older than this is considered inactive.",
+									})}
+									value={form.inactiveDays}
+									min={1}
+									max={3650}
+									onChange={(value) => patch({ inactiveDays: value })}
+								/>
+								<NumberField
+									label={t({
+										fa: "بررسی در هر اجرا",
+										en: "Scan per run",
+									})}
+									hint={t({
+										fa: "تعداد حساب‌هایی که در هر اجرا برای تشخیص غیرفعال بودن بررسی می‌شوند.",
+										en: "How many followed accounts are checked for inactivity each run.",
+									})}
+									value={form.inactiveScanLimit}
+									min={1}
+									max={500}
+									onChange={(value) => patch({ inactiveScanLimit: value })}
+								/>
+							</Grid>
+							<Checkbox
+								label={t({
+									fa: "لغو دنبال کردن حساب‌های غیرفعال",
+									en: "Unfollow inactive accounts",
+								})}
+								checked={form.inactiveUnfollowEnabled}
+								onChange={(event) =>
+									patch({ inactiveUnfollowEnabled: event.target.checked })
+								}
+							/>
+							<Typography variant="body2" color="text.secondary">
+								{t({
+									fa: "هر اجرا بخشی از حساب‌هایی را که Growly دنبال کرده بررسی می‌کند و آن‌هایی را که مدت‌ها پست نگذاشته‌اند، با رعایت سقف آنفالو در روز و ساعت حذف می‌کند.",
+									en: "Each run checks a slice of the accounts Growly followed and removes those that stopped posting, while respecting the hourly and daily unfollow caps.",
+								})}
+							</Typography>
+						</Stack>
+					</CardBody>
+				</Card>
+
 				{form.mode === "hashtag_engagement" ? (
 					<Card>
 						<CardHeader
@@ -1024,15 +1106,6 @@ function SettingsForm({
 										value={form.commentPercentage}
 										max={100}
 										onChange={(value) => patch({ commentPercentage: value })}
-									/>
-									<NumberField
-										label={t({
-											fa: "لغو فالو پس از چند روز",
-											en: "Unfollow after (days)",
-										})}
-										value={form.unfollowAfterDays}
-										max={365}
-										onChange={(value) => patch({ unfollowAfterDays: value })}
 									/>
 									<NumberField
 										label={t({ fa: "درصد پاسخ", en: "Reply percentage" })}

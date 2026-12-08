@@ -289,3 +289,78 @@ def test_relationship_page_in_browser_returns_none_without_browser_support():
         is None
     )
     assert any("In-browser" in message for message in logger.messages)
+
+
+def test_profile_activity_reads_newest_post_and_post_count(monkeypatch):
+    monkeypatch.setattr(
+        relationship_tools,
+        "_build_api_session",
+        lambda browser: (_Session([]), ""),
+    )
+    monkeypatch.setattr(relationship_tools, "sleep", _no_sleep)
+    monkeypatch.setattr(
+        relationship_tools,
+        "_get_web_profile_info",
+        lambda session, headers, username, logger: {
+            "media_count": 2,
+            "is_private": False,
+            "edge_owner_to_timeline_media": {
+                "edges": [
+                    {"node": {"taken_at_timestamp": 100}},
+                    {"node": {"taken_at_timestamp": 200}},
+                ]
+            },
+        },
+    )
+
+    activity = relationship_tools.get_profile_activity(
+        _Browser(), ["a"], _Logger()
+    )
+
+    assert activity == {
+        "a": {"posts": 2, "last_post_at": 200, "is_private": False}
+    }
+
+
+def test_profile_activity_marks_unreadable_profiles_unknown(monkeypatch):
+    monkeypatch.setattr(
+        relationship_tools,
+        "_build_api_session",
+        lambda browser: (_Session([]), ""),
+    )
+    monkeypatch.setattr(relationship_tools, "sleep", _no_sleep)
+    monkeypatch.setattr(
+        relationship_tools,
+        "_get_web_profile_info",
+        lambda session, headers, username, logger: None,
+    )
+
+    activity = relationship_tools.get_profile_activity(
+        _Browser(), ["a"], _Logger()
+    )
+
+    assert activity == {"a": None}
+
+
+def test_profile_activity_reports_zero_post_accounts(monkeypatch):
+    monkeypatch.setattr(
+        relationship_tools,
+        "_build_api_session",
+        lambda browser: (_Session([]), ""),
+    )
+    monkeypatch.setattr(relationship_tools, "sleep", _no_sleep)
+    monkeypatch.setattr(
+        relationship_tools,
+        "_get_web_profile_info",
+        lambda session, headers, username, logger: {
+            "media_count": 0,
+            "edge_owner_to_timeline_media": {"edges": []},
+        },
+    )
+
+    activity = relationship_tools.get_profile_activity(
+        _Browser(), ["a"], _Logger()
+    )
+
+    assert activity["a"]["posts"] == 0
+    assert activity["a"]["last_post_at"] is None

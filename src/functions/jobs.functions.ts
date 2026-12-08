@@ -4,10 +4,12 @@ import { z } from "zod";
 import { authMiddleware } from "@/lib/auth-middleware";
 import {
 	accountIdSchema,
+	browserInputSchema,
 	enqueueJobSchema,
 	jobIdSchema,
 	submitVerificationCodeSchema,
 } from "@/lib/schemas";
+import * as browserView from "@/server/browser-view.server";
 import * as jobService from "@/server/jobs.server";
 import * as workerService from "@/server/workers.server";
 
@@ -24,6 +26,14 @@ export const enqueueJobFn = createServerFn({ method: "POST" })
 		return { jobId: job.id };
 	});
 
+/** Retry a parked verification with a fresh visible login check. */
+export const retryVerificationFn = createServerFn({ method: "POST" })
+	.middleware([authMiddleware])
+	.validator(accountIdSchema)
+	.handler(async ({ data, context }) =>
+		jobService.retryVerification(context.profile.id, data.accountId),
+	);
+
 export const listJobsFn = createServerFn({ method: "GET" })
 	.middleware([authMiddleware])
 	.handler(async ({ context }) =>
@@ -37,6 +47,31 @@ export const getJobChallengeFn = createServerFn({ method: "GET" })
 	.handler(async ({ data, context }) =>
 		jobService.getJobChallenge(context.profile.id, data.jobId),
 	);
+
+/**
+ * Latest frame of the worker's live browser while it waits for a human check.
+ * Returns null once the worker has finished or stopped streaming, which the
+ * card uses to fall back to the parked-check instructions.
+ */
+export const getBrowserFrameFn = createServerFn({ method: "GET" })
+	.middleware([authMiddleware])
+	.validator(jobIdSchema)
+	.handler(async ({ data, context }) => {
+		const job = await jobService.getJobForUser(context.profile.id, data.jobId);
+		if (!job || job.status !== "running") return null;
+		return browserView.getBrowserFrame(job.id);
+	});
+
+/** Forward a click/keystroke to the worker's real Firefox window. */
+export const sendBrowserInputFn = createServerFn({ method: "POST" })
+	.middleware([authMiddleware])
+	.validator(browserInputSchema)
+	.handler(async ({ data, context }) => {
+		const job = await jobService.getJobForUser(context.profile.id, data.jobId);
+		if (!job || job.status !== "running") return { ok: false };
+		browserView.queueBrowserInput(job.id, data.events);
+		return { ok: true };
+	});
 
 const accountJobsQuerySchema = accountIdSchema.extend({
 	jobPage: z.number().int().min(1).default(1),

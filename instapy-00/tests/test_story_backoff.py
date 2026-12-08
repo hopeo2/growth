@@ -40,10 +40,16 @@ class _Session:
     def __init__(self, responses):
         self._responses = list(responses)
         self.calls = []
+        self.cookies = _CookieJar()
 
     def get(self, url, **kwargs):
         self.calls.append((url, kwargs))
         return self._responses.pop(0)
+
+
+class _CookieJar:
+    def set(self, **_kwargs):
+        pass
 
 
 class _Browser:
@@ -116,7 +122,7 @@ def test_watch_story_propagates_rate_limit(monkeypatch):
     )
 
     result = story_util.watch_story(
-        object(), "alice", _Logger(), "user"
+        object(), "alice", _Logger(), "tag"
     )
 
     assert result == {
@@ -143,7 +149,7 @@ def test_watch_story_raises_for_failed_lookup(monkeypatch):
     )
 
     with pytest.raises(NoSuchElementException):
-        story_util.watch_story(object(), "alice", _Logger(), "user")
+        story_util.watch_story(object(), "alice", _Logger(), "tag")
 
 
 def _fake_instapy():

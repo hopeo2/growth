@@ -62,6 +62,29 @@ export function NotFoundPage() {
 	);
 }
 
+export function MaintenancePage() {
+	const { t } = useI18n();
+
+	return (
+		<StatusScreen
+			title={t({ fa: "تعمیرات", en: "Maintenance" })}
+			message={t({
+				fa: "Growly موقتاً در حال تعمیر است. لطفاً کمی بعد دوباره تلاش کنید.",
+				en: "Growly is temporarily under maintenance. Please check back shortly.",
+			})}
+		>
+			<Button
+				variant="outlined"
+				onClick={() => {
+					window.location.reload();
+				}}
+			>
+				{t({ fa: "تلاش دوباره", en: "Try again" })}
+			</Button>
+		</StatusScreen>
+	);
+}
+
 export function ErrorPage({ reset }: ErrorComponentProps) {
 	const { t } = useI18n();
 

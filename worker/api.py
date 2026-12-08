@@ -34,12 +34,17 @@ class WorkerApi:
 
     # -- transport ---------------------------------------------------------
 
-    def _post(self, action: str, body: dict[str, Any]) -> dict[str, Any]:
+    def _post(
+        self,
+        action: str,
+        body: dict[str, Any],
+        retries: int = RETRIES,
+    ) -> dict[str, Any]:
         url = f"{self._base_url}/api/worker/{action}"
         payload = {"worker": self._worker_name, **body}
         last_error: Exception | None = None
 
-        for attempt in range(1, RETRIES + 1):
+        for attempt in range(1, max(1, retries) + 1):
             try:
                 response = self._session.post(url, json=payload, timeout=TIMEOUT)
                 if response.status_code == 401:
@@ -56,7 +61,7 @@ class WorkerApi:
                 return response.json()
             except (requests.RequestException, ApiError) as exc:
                 last_error = exc
-                if attempt < RETRIES:
+                if attempt < max(1, retries):
                     time.sleep(2 * attempt)
                     continue
                 break
@@ -79,7 +84,11 @@ class WorkerApi:
         )
 
     def claim(self) -> dict[str, Any]:
-        return self._post("claim", {})
+        # Claiming mutates the queue. If the response is lost after the server
+        # committed the claim, an automatic retry would claim a second job and
+        # leave the first one running with nobody executing it. Retry only the
+        # next poll instead.
+        return self._post("claim", {}, retries=1)
 
     def progress(self, job_id: str, percent: int) -> None:
         self._post("progress", {"jobId": job_id, "progress": int(percent)})
@@ -125,6 +134,42 @@ class WorkerApi:
     def verification_cleared(self, job_id: str) -> None:
         """Clear the in-progress marker after the check is gone."""
         self._post("verification-cleared", {"jobId": job_id})
+
+    # -- live browser view ------------------------------------------------
+
+    def browser_frame(
+        self,
+        job_id: str,
+        image: str,
+        width: int,
+        height: int,
+        page_url: str | None = None,
+    ) -> None:
+        """Publish one viewport screenshot so the dashboard can show it."""
+        self._post(
+            "browser-frame",
+            {
+                "jobId": job_id,
+                "image": image,
+                "width": int(width),
+                "height": int(height),
+                "pageUrl": page_url,
+            },
+            retries=1,
+        )
+
+    def browser_input(self, job_id: str) -> list[dict[str, Any]]:
+        """Take the clicks/keystrokes the user sent for the live view."""
+        result = self._post("browser-input", {"jobId": job_id}, retries=1)
+        events = result.get("events")
+        return events if isinstance(events, list) else []
+
+    def close_browser_view(self, job_id: str) -> None:
+        """Drop the live view after the check is done or the job is parked."""
+        try:
+            self._post("browser-view-close", {"jobId": job_id}, retries=1)
+        except ApiError:
+            pass
 
     def wait_for_code(
         self,

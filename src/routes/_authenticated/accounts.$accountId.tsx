@@ -1,5 +1,5 @@
+import Avatar from "@mui/material/Avatar";
 import Box from "@mui/material/Box";
-import LinearProgress from "@mui/material/LinearProgress";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 import {
@@ -13,6 +13,7 @@ import { type FormEvent, useEffect, useState } from "react";
 
 import { JobProgress } from "@/components/loading";
 import { LoginStatusCard } from "@/components/login-status-card";
+import { RecentJobsCard } from "@/components/recent-jobs-card";
 import { RunJobButton } from "@/components/run-job-button";
 import { SecurityCheckCard } from "@/components/security-check-card";
 import {
@@ -22,9 +23,7 @@ import {
 	Card,
 	CardBody,
 	CardHeader,
-	DataTable,
 	DetailRow,
-	EmptyState,
 	Field,
 	Grid,
 	Input,
@@ -48,30 +47,20 @@ import {
 	listAccountJobsFn,
 } from "@/functions/jobs.functions";
 import { listActivityLogsFn } from "@/functions/logs.functions";
-import { actionText, jobTypeText, statusText } from "@/lib/i18n";
+import { actionText, statusText } from "@/lib/i18n";
 import { useI18n } from "@/lib/i18n-react";
-import { useNow } from "@/lib/now-react";
 import { useTimeZone } from "@/lib/timezone-react";
 import { useMutationAction } from "@/lib/use-mutation";
-import { formatDateTime, formatNumber, relativeTime } from "@/lib/utils";
+import { formatDateTime, formatNumber } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/accounts/$accountId")({
-	validateSearch: (search: Record<string, unknown>): { jobPage?: number } => ({
-		jobPage:
-			typeof search.jobPage === "number" &&
-			Number.isFinite(search.jobPage) &&
-			search.jobPage > 0
-				? Math.floor(search.jobPage)
-				: undefined,
-	}),
-	loaderDeps: ({ search }) => ({ jobPage: search.jobPage ?? 1 }),
-	loader: async ({ params, deps }) => {
+	loader: async ({ params }) => {
 		const [account, jobs, workerPresence, activity] = await Promise.all([
 			getAccountFn({ data: { accountId: params.accountId } }),
 			listAccountJobsFn({
 				data: {
 					accountId: params.accountId,
-					jobPage: deps.jobPage,
+					jobPage: 1,
 					jobPageSize: 4,
 				},
 			}),
@@ -85,22 +74,6 @@ export const Route = createFileRoute("/_authenticated/accounts/$accountId")({
 	},
 	component: AccountDetailPage,
 });
-
-const ACTIVE_JOB_STATUSES = new Set([
-	"queued",
-	"running",
-	"awaiting_code",
-	"security_check",
-]);
-
-function formatResult(result: Record<string, unknown> | null): string | null {
-	if (!result || Object.keys(result).length === 0) return null;
-	try {
-		return JSON.stringify(result, null, 2);
-	} catch {
-		return String(result);
-	}
-}
 
 function AccountDetailPage() {
 	const {
@@ -118,28 +91,24 @@ function AccountDetailPage() {
 	const { pending, error, run } = useMutationAction();
 	const { t, lang } = useI18n();
 	const { timeZone } = useTimeZone();
-	const now = useNow();
 	const [password, setPassword] = useState("");
 	const [proxy, setProxy] = useState(account.proxyUrl ?? "");
 	const [cancelingJobId, setCancelingJobId] = useState<string | null>(null);
 
-	const jobs = jobsPage.jobs;
 	const activeJobs = jobsPage.activeJobs;
 	const activeChallenge = jobsPage.activeChallenge;
-	const totalJobPages = Math.max(
-		1,
-		Math.ceil(jobsPage.total / jobsPage.pageSize),
-	);
 
 	const queuedJobs = activeJobs.filter((job) => job.status === "queued").length;
 	const awaitingJob = activeJobs.find((job) => job.status === "awaiting_code");
 	const securityJob = activeJobs.find((job) => job.status === "security_check");
 	const activeLoginJob = activeJobs.find((job) => job.type === "login_check");
-	// When a parked run automatically hands off to a visible login check, the
-	// in-progress card is the useful one; the old parked card would ask for a
-	// retry that is already running.
-	const autoVerifyRunning = activeJobs.some(
-		(job) => job.type === "login_check" && job.status === "running",
+	// When a parked run hands off to a visible login check, the live-view card
+	// is the useful one; the old parked card would ask for a retry that is
+	// already queued or running.
+	const autoVerifyActive = activeJobs.some(
+		(job) =>
+			job.type === "login_check" &&
+			(job.status === "queued" || job.status === "running"),
 	);
 	// Prefer the job that is actually executing over a newer queued one.
 	const activeJob =
@@ -155,14 +124,6 @@ function AccountDetailPage() {
 			job.status === "security_check",
 	);
 	const waitingForWorker = queuedJobs > 0 && workerPresence.online === 0;
-
-	const goToJobPage = (page: number) => {
-		void router.navigate({
-			to: "/accounts/$accountId",
-			params: { accountId: account.id },
-			search: { jobPage: Math.min(Math.max(page, 1), totalJobPages) },
-		});
-	};
 
 	// Keep the page live while the worker is doing something: the login status,
 	// the verification card, the activity feed and the job table all update on
@@ -275,7 +236,7 @@ function AccountDetailPage() {
 			</Box>
 
 			<PageHeader
-				title={`@${account.username}`}
+				title={`\u200e@${account.username}`}
 				description={t(
 					{ fa: "اضافه شده در {date}", en: "Added {date}" },
 					{ date: formatDateTime(account.createdAt, lang, timeZone) },
@@ -382,6 +343,115 @@ function AccountDetailPage() {
 				</Alert>
 			) : null}
 
+			<Card>
+				<CardHeader
+					title={t({
+						fa: "اطلاعات پیج اینستاگرام",
+						en: "Instagram page information",
+					})}
+					description={t({
+						fa: "نام، بیو، تصویر و آمار ذخیره‌شده از اینستاگرام. برای دریافت مقادیر تازه، همگام‌سازی کنید.",
+						en: "The name, bio, avatar and stats stored from Instagram. Sync to fetch fresh values.",
+					})}
+					action={
+						!hasActiveJob ? (
+							<RunJobButton
+								accountId={account.id}
+								type="account_sync"
+								variant="outline"
+								size="sm"
+								label={t({
+									fa: "همگام‌سازی از اینستاگرام",
+									en: "Sync from Instagram",
+								})}
+							/>
+						) : null
+					}
+				/>
+				<CardBody>
+					<Stack direction="row" spacing={2} sx={{ alignItems: "flex-start" }}>
+						<Avatar
+							src={account.profilePicUrl ?? undefined}
+							alt={account.fullName ?? account.username}
+							sx={{ width: 64, height: 64, flexShrink: 0 }}
+						>
+							{account.username.slice(0, 1).toUpperCase()}
+						</Avatar>
+						<Box sx={{ minWidth: 0, flex: 1 }}>
+							<Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+								{account.fullName ?? `@${account.username}`}
+							</Typography>
+							<Typography
+								variant="caption"
+								color="text.secondary"
+								dir="ltr"
+								component="div"
+							>
+								@{account.username}
+							</Typography>
+							{account.bio ? (
+								<Typography
+									variant="body2"
+									color="text.secondary"
+									sx={{ mt: 0.75, whiteSpace: "pre-line" }}
+								>
+									{account.bio}
+								</Typography>
+							) : (
+								<Typography
+									variant="body2"
+									color="text.secondary"
+									sx={{ mt: 0.75 }}
+								>
+									{t({
+										fa: "بیویی از اینستاگرام ذخیره نشده است. برای دریافت آن همگام‌سازی کنید.",
+										en: "No bio stored yet. Sync to fetch it from Instagram.",
+									})}
+								</Typography>
+							)}
+							<Stack
+								direction="row"
+								spacing={2}
+								sx={{ mt: 1, flexWrap: "wrap" }}
+							>
+								<Typography variant="caption" color="text.secondary">
+									{t(
+										{ fa: "{count} دنبال‌کننده", en: "{count} followers" },
+										{ count: formatNumber(account.followers) },
+									)}
+								</Typography>
+								<Typography variant="caption" color="text.secondary">
+									{t(
+										{ fa: "{count} دنبال‌شده", en: "{count} following" },
+										{ count: formatNumber(account.following) },
+									)}
+								</Typography>
+								<Typography variant="caption" color="text.secondary">
+									{t(
+										{ fa: "{count} پست", en: "{count} posts" },
+										{ count: formatNumber(account.posts) },
+									)}
+								</Typography>
+							</Stack>
+							<Typography
+								variant="caption"
+								color="text.secondary"
+								sx={{ display: "block", mt: 0.75 }}
+							>
+								{t(
+									{ fa: "آخرین همگام‌سازی: {when}", en: "Last synced: {when}" },
+									{
+										when: account.profileSyncedAt
+											? formatDateTime(account.profileSyncedAt, lang, timeZone)
+											: t("common.never"),
+									},
+								)}
+							</Typography>
+						</Box>
+					</Stack>
+				</CardBody>
+			</Card>
+
 			<LoginStatusCard
 				accountId={account.id}
 				status={account.status}
@@ -399,7 +469,7 @@ function AccountDetailPage() {
 				/>
 			) : null}
 
-			{securityJob && !autoVerifyRunning ? (
+			{securityJob && !autoVerifyActive ? (
 				<SecurityCheckCard
 					accountId={account.id}
 					jobId={securityJob.id}
@@ -555,6 +625,17 @@ function AccountDetailPage() {
 						<DetailRow
 							label={t({ fa: "آخرین به‌روزرسانی", en: "Updated" })}
 							value={formatDateTime(account.updatedAt, lang, timeZone)}
+						/>
+						<DetailRow
+							label={t({
+								fa: "آخرین همگام‌سازی پیج",
+								en: "Profile synced",
+							})}
+							value={
+								account.profileSyncedAt
+									? formatDateTime(account.profileSyncedAt, lang, timeZone)
+									: t("common.never")
+							}
 						/>
 						<DetailRow
 							label={t({ fa: "پروکسی", en: "Proxy" })}
@@ -741,245 +822,13 @@ function AccountDetailPage() {
 				</Stack>
 			</Grid>
 
-			<Card>
-				<CardHeader
-					title={t({ fa: "کارهای اخیر", en: "Recent jobs" })}
-					description={t({
-						fa: "جزئیات کامل هر کار، از جمله خطاها و نتیجه‌ها.",
-						en: "Full details for every job, including errors and results.",
-					})}
-				/>
-				<DataTable
-					rows={jobs}
-					getRowKey={(job) => job.id}
-					empty={
-						<EmptyState
-							title={t({ fa: "هنوز کاری نیست", en: "No jobs yet" })}
-						/>
-					}
-					columns={[
-						{
-							key: "type",
-							header: t({ fa: "نوع", en: "Type" }),
-							render: (job) => (
-								<Stack spacing={0.5}>
-									<Typography variant="body2" sx={{ fontWeight: 600 }}>
-										{t(jobTypeText(job.type))}
-									</Typography>
-									<Typography
-										variant="caption"
-										color="text.secondary"
-										dir="ltr"
-									>
-										{job.id}
-									</Typography>
-								</Stack>
-							),
-						},
-						{
-							key: "status",
-							header: t({ fa: "وضعیت", en: "Status" }),
-							render: (job) => (
-								<Badge variant={job.status}>{t(statusText(job.status))}</Badge>
-							),
-						},
-						{
-							key: "progress",
-							header: t({ fa: "پیشرفت", en: "Progress" }),
-							width: 150,
-							render: (job) => (
-								<Stack spacing={0.5} sx={{ minWidth: 110 }}>
-									<LinearProgress
-										variant={
-											(job.status === "running" || job.status === "queued") &&
-											job.progress === 0
-												? "indeterminate"
-												: "determinate"
-										}
-										value={job.progress}
-										color={
-											job.status === "failed"
-												? "error"
-												: job.status === "succeeded"
-													? "success"
-													: "primary"
-										}
-									/>
-									<Typography variant="caption" color="text.secondary">
-										{job.progress}%
-									</Typography>
-								</Stack>
-							),
-						},
-						{
-							key: "attempts",
-							header: t({ fa: "تلاش‌ها", en: "Attempts" }),
-							render: (job) => (
-								<Typography variant="body2">
-									{job.attempts}/{job.maxAttempts}
-								</Typography>
-							),
-						},
-						{
-							key: "timing",
-							header: t({ fa: "زمان‌بندی", en: "Timing" }),
-							render: (job) => (
-								<Stack spacing={0.25}>
-									<Typography variant="caption" color="text.secondary">
-										{t(
-											{ fa: "ایجاد: {date}", en: "Created: {date}" },
-											{
-												date: formatDateTime(job.createdAt, lang, timeZone),
-											},
-										)}
-									</Typography>
-									<Typography variant="caption" color="text.secondary">
-										{t(
-											{ fa: "شروع: {date}", en: "Started: {date}" },
-											{
-												date: job.startedAt
-													? formatDateTime(job.startedAt, lang, timeZone)
-													: "—",
-											},
-										)}
-									</Typography>
-									<Typography variant="caption" color="text.secondary">
-										{t(
-											{ fa: "پایان: {date}", en: "Finished: {date}" },
-											{
-												date: job.finishedAt
-													? formatDateTime(job.finishedAt, lang, timeZone)
-													: "—",
-											},
-										)}
-									</Typography>
-									<Typography variant="caption" color="text.secondary">
-										{relativeTime(job.createdAt, lang, now)}
-									</Typography>
-								</Stack>
-							),
-						},
-						{
-							key: "worker",
-							header: t({ fa: "ورکر", en: "Worker" }),
-							render: (job) => (
-								<Typography variant="caption" color="text.secondary">
-									{job.lockedBy ?? "—"}
-								</Typography>
-							),
-						},
-						{
-							key: "error",
-							header: t({ fa: "خطا / نتیجه", en: "Error / result" }),
-							render: (job) => {
-								const result = formatResult(job.result);
-								return (
-									<Stack spacing={0.75} sx={{ maxWidth: 340 }}>
-										{job.error ? (
-											<Typography
-												variant="caption"
-												component="pre"
-												sx={{
-													color: "error.main",
-													whiteSpace: "pre-wrap",
-													wordBreak: "break-word",
-													fontFamily: "monospace",
-												}}
-											>
-												{job.error}
-											</Typography>
-										) : null}
-										{result ? (
-											<Typography
-												variant="caption"
-												component="pre"
-												sx={{
-													color: "text.secondary",
-													whiteSpace: "pre-wrap",
-													wordBreak: "break-word",
-													fontFamily: "monospace",
-												}}
-											>
-												{result}
-											</Typography>
-										) : null}
-										{!job.error && !result ? (
-											<Typography variant="caption" color="text.secondary">
-												—
-											</Typography>
-										) : null}
-									</Stack>
-								);
-							},
-						},
-						{
-							key: "actions",
-							header: t({ fa: "اقدام", en: "Action" }),
-							width: 110,
-							render: (job) =>
-								ACTIVE_JOB_STATUSES.has(job.status) ? (
-									<Button
-										size="sm"
-										variant="danger"
-										loading={cancelingJobId === job.id}
-										disabled={pending && cancelingJobId !== job.id}
-										onClick={() => handleCancelJob(job.id)}
-									>
-										{t({ fa: "لغو", en: "Cancel" })}
-									</Button>
-								) : (
-									<Typography variant="caption" color="text.secondary">
-										—
-									</Typography>
-								),
-						},
-					]}
-				/>
-				{jobsPage.total > jobsPage.pageSize ? (
-					<Stack
-						direction="row"
-						spacing={1.5}
-						sx={{
-							alignItems: "center",
-							justifyContent: "space-between",
-							px: 2,
-							py: 1.5,
-							borderTop: 1,
-							borderColor: "divider",
-						}}
-					>
-						<Button
-							size="sm"
-							variant="outline"
-							disabled={jobsPage.page <= 1}
-							onClick={() => goToJobPage(jobsPage.page - 1)}
-						>
-							{t({ fa: "قبلی", en: "Previous" })}
-						</Button>
-						<Typography variant="caption" color="text.secondary">
-							{t(
-								{
-									fa: "صفحه {page} از {total} — {count} کار",
-									en: "Page {page} of {total} — {count} jobs",
-								},
-								{
-									page: jobsPage.page,
-									total: totalJobPages,
-									count: formatNumber(jobsPage.total),
-								},
-							)}
-						</Typography>
-						<Button
-							size="sm"
-							variant="outline"
-							disabled={jobsPage.page >= totalJobPages}
-							onClick={() => goToJobPage(jobsPage.page + 1)}
-						>
-							{t({ fa: "بعدی", en: "Next" })}
-						</Button>
-					</Stack>
-				) : null}
-			</Card>
+			<RecentJobsCard
+				accountId={account.id}
+				initial={jobsPage}
+				onCancel={handleCancelJob}
+				cancelingJobId={cancelingJobId}
+				mutationPending={pending}
+			/>
 		</PageStack>
 	);
 }

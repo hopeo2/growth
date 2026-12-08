@@ -756,6 +756,7 @@ export function DetailRow({
 				{label}
 			</Typography>
 			<Box
+				dir={mono ? "ltr" : undefined}
 				sx={{
 					minWidth: 0,
 					textAlign: "end",

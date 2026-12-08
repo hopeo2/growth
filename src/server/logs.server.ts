@@ -99,13 +99,17 @@ export async function listActivityLogs(
 	if (options.actions && options.actions.length > 0) {
 		filters.push(inArray(activityLogs.action, options.actions));
 	}
-	return db
-		.select()
-		.from(activityLogs)
-		.where(and(...filters))
-		.orderBy(desc(activityLogs.createdAt))
-		.limit(Math.min(options.limit ?? 100, 500))
-		.offset(Math.max(options.offset ?? 0, 0));
+	return (
+		db
+			.select()
+			.from(activityLogs)
+			.where(and(...filters))
+			// Tie-break by id so offset pagination cannot repeat or skip rows that
+			// share a timestamp (bulk inserts often do).
+			.orderBy(desc(activityLogs.createdAt), desc(activityLogs.id))
+			.limit(Math.min(options.limit ?? 100, 500))
+			.offset(Math.max(options.offset ?? 0, 0))
+	);
 }
 
 /** Count activity entries matching the same filters as `listActivityLogs`. */
@@ -148,7 +152,9 @@ export async function listDailyStats(
 ): Promise<Array<DailyStatRow & { accountId: string }>> {
 	const db = getDb();
 	const days = Math.min(options.days ?? 30, 365);
-	const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000)
+	// One extra day of slack: rows are keyed by the account's calendar day,
+	// which can be up to a day ahead of the UTC date used for this bound.
+	const since = new Date(Date.now() - (days + 1) * 24 * 60 * 60 * 1000)
 		.toISOString()
 		.slice(0, 10);
 

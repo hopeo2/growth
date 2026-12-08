@@ -1003,6 +1003,86 @@ def wait_for_login_outcome(browser, logger, timeout=300):
     return False
 
 
+def _cookie_file_path(logfolder, username):
+    return "{0}{1}_cookie.pkl".format(logfolder, username)
+
+
+def login_form_visible(browser):
+    """Return True when Instagram is currently showing the credential form.
+
+    After a solved CAPTCHA the browser is often already signed in and the form
+    is gone; callers must check this before deciding to run a password login
+    again.
+    """
+    try:
+        return any(
+            element.is_displayed()
+            for element in browser.find_elements(
+                By.XPATH, read_xpath(login_user.__name__, "input_username_XP")
+            )
+        )
+    except Exception:  # noqa: BLE001 - a probe must never break the wait loop
+        return False
+
+
+def save_login_cookies(browser, username, logfolder):
+    """Persist the browser's current cookies so later runs reuse the session."""
+    cookie_file = _cookie_file_path(logfolder, username)
+    try:
+        cookies_list = browser.get_cookies()
+    except Exception:  # noqa: BLE001 - the in-memory session still works
+        return False
+
+    for cookie in cookies_list:
+        if "sameSite" in cookie and cookie["sameSite"] == "None":
+            cookie["sameSite"] = "Strict"
+
+    try:
+        with open(cookie_file, "wb") as cookie_f_handler:
+            pickle.dump(cookies_list, cookie_f_handler)
+        return True
+    except (OSError, pickle.PicklingError):
+        # The run can continue with the in-memory session; only the next run
+        # needs the cookie file.
+        return False
+
+
+def _authorized(browser):
+    """Best-effort session probe that never breaks the login flow.
+
+    Only the logged-in navigation bar is checked. InstaPy's
+    ``check_authorization`` may reload the page when Instagram's legacy
+    ``_sharedData`` is missing, which makes every fresh login slower and can
+    interrupt a post-CAPTCHA redirect. The nav bar is the reliable modern
+    signal; login and challenge URLs are rejected explicitly so a logged-out
+    page that happens to contain a nav element cannot be mistaken for a
+    session.
+    """
+    try:
+        url = (browser.current_url or "").lower()
+        if any(
+            marker in url
+            for marker in (
+                "/accounts/login",
+                "/accounts/emailsignup",
+                "/challenge",
+                "/auth_platform/",
+                "/accounts/suspended",
+                "/accounts/suspension",
+            )
+        ):
+            return False
+        if login_form_visible(browser):
+            return False
+        return bool(
+            browser.find_elements(
+                By.XPATH, read_xpath(login_user.__name__, "nav")
+            )
+        )
+    except Exception:  # noqa: BLE001 - a transient driver error is not a login
+        return False
+
+
 def login_user(
     browser,
     username,
@@ -1027,7 +1107,7 @@ def login_user(
 
     # The cookie file, when present, is enough to restore a session. Only
     # require a password when there is no saved session to fall back on.
-    cookie_file = "{0}{1}_cookie.pkl".format(logfolder, username)
+    cookie_file = _cookie_file_path(logfolder, username)
 
     # Reuse a session saved by an older/other workspace instead of forcing a
     # new password login.
@@ -1065,6 +1145,21 @@ def login_user(
 
     ig_homepage = "https://www.instagram.com"
     web_address_navigator(browser, ig_homepage)
+
+    # The browser may already hold a session, for example after the user
+    # solved a CAPTCHA in this window. Starting a password login in that state
+    # fails because Instagram no longer renders the login form. Reuse the
+    # existing session and persist its cookies for later runs.
+    if _authorized(browser):
+        logger.info(
+            "- Existing Instagram session is already signed in for '{}'; "
+            "saving its cookies...".format(username)
+        )
+        save_login_cookies(browser, username, logfolder)
+        accept_igcookie_dialogue(browser, logger)
+        dismiss_notification_offer(browser, logger)
+        dismiss_save_information(browser, logger)
+        return True
 
     cookie_loaded = None
     login_state = None
@@ -1155,6 +1250,21 @@ def login_user(
             # NF: end
 
     web_address_navigator(browser, ig_homepage)
+
+    # A previous cookie may have been stale, but the browser itself can still
+    # hold a fresh session (the CAPTCHA flow). Never fall through to the login
+    # form when the session is already usable.
+    if _authorized(browser):
+        logger.info(
+            "- Session for '{}' is usable after navigation; saving cookies...".format(
+                username
+            )
+        )
+        save_login_cookies(browser, username, logfolder)
+        accept_igcookie_dialogue(browser, logger)
+        dismiss_notification_offer(browser, logger)
+        dismiss_save_information(browser, logger)
+        return True
 
     # The cookie consent modal can cover the login form and swallow clicks
     # and keystrokes, so dismiss it before interacting with the form.
@@ -1414,21 +1524,11 @@ def login_user(
 
     if nav is not None:
         # create cookie for username and save it
-        cookies_list = browser.get_cookies()
-
-        for cookie in cookies_list:
-            if "sameSite" in cookie and cookie["sameSite"] == "None":
-                cookie["sameSite"] = "Strict"
-
-        try:
-            # Open the cookie file to store the data
-            with open(cookie_file, "wb") as cookie_f_handler:
-                pickle.dump(cookies_list, cookie_f_handler)
-
-        except pickle.PicklingError:
+        if not save_login_cookies(browser, username, logfolder):
             # Next time, cookie will be created for the session so we are safe
-            logger.warning("- Browser cookie list could not be saved to your local...")
-
+            logger.warning(
+                "- Browser cookie list could not be saved to your local..."
+            )
         return True
 
     if _record_login_challenge(browser, logger):

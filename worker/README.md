@@ -48,6 +48,24 @@ Growth settings choose which engine runs a `growth_run` job:
 Both modes share login, verification-code handling, cancellation and the
 `/api/worker/*` events, so only the growth phase body changes.
 
+### Unfollow rules
+
+Both modes clean up the followed pool before engagement, using the same
+settings card:
+
+- **Non-followers** (`unfollowAfterDays`, default 3): accounts followed at
+  least N days ago that never followed back. InstaPy's `unfollow_after`
+  window is passed explicitly in both modes.
+- **Inactive accounts** (`inactiveUnfollowEnabled`, off by default):
+  each run samples up to `inactiveScanLimit` accounts from InstaPy's followed
+  pool and reads their newest post through Instagram's web API. Accounts with
+  no posts, or whose newest post is older than `inactiveDays`, are unfollowed.
+  Profiles Instagram cannot describe are treated as unknown and left alone.
+
+Both rules share the daily/hourly unfollow caps. Unfollowed accounts are
+written to InstaPy's follow restriction list, so they are not followed again
+on a later run.
+
 ## Setup
 
 1. **System packages** (Firefox/geckodriver are installed by InstaPy's
@@ -56,7 +74,7 @@ Both modes share login, verification-code handling, cancellation and the
 
    ```bash
    sudo apt-get update
-   sudo apt-get install -y python3-venv firefox-geckodriver xvfb
+   sudo apt-get install -y python3-venv firefox-geckodriver xvfb xdotool
    ```
 
 2. **Virtualenv + dependencies:**
@@ -85,9 +103,11 @@ Both modes share login, verification-code handling, cancellation and the
    WORKER_NAME="worker-1"
    WORKER_POLL_SECONDS="3"
    WORKER_HEADLESS="true"
-   # On a desktop, open a visible Firefox window for Instagram human checks.
-   # On a headless server leave this false and handle the dashboard card.
-   WORKER_VERIFY_VISIBLE="false"
+   # Run login checks in a visible Firefox window (Xvfb is fine) so the
+   # account page can show its live view for Instagram human checks.
+   WORKER_VERIFY_VISIBLE="true"
+   WORKER_REMOTE_VIEW="true"
+   WORKER_REMOTE_FRAME_SECONDS="0.7"
    WORKER_VERIFY_TIMEOUT_SECONDS="600"
    # Faster Selenium waits; raise them if Instagram is slow on your network.
    WORKER_PAGE_DELAY="5"
@@ -104,11 +124,23 @@ Both modes share login, verification-code handling, cancellation and the
    different address.
 
    With `WORKER_VERIFY_VISIBLE=true`, login checks run in a visible Firefox
-   window on the worker machine. Complete the check in that window: it is the
-   worker's real session for the right Instagram account, and the worker
-   continues automatically once the page is usable again. The dashboard shows
-   an “Instagram verification in progress” card with a spinner while the
-   window is waiting.
+   window on the worker machine. The worker streams that window's viewport to
+   the account page, so the signed-in user can complete the check from their
+   own browser — they do not need Selenium or access to the worker desktop.
+   Clicks and keystrokes are applied with `xdotool` (recommended) or a Selenium
+   fallback. The dashboard shows an “Instagram verification in progress” card
+   with the live view while the window is waiting.
+
+   `WORKER_REMOTE_VIEW=false` disables the stream (for example when the worker
+   has no display). The worker then parks the job in `security_check` with a
+   screenshot, and someone with access to the worker machine must finish the
+   check there.
+
+   The live view needs an X11 display (`Xvfb` is fine) and `xdotool`. On a
+   native Wayland session `xdotool` cannot inject input; run Firefox under
+   Xvfb/XWayland or rely on the Selenium fallback. Keep
+   `WORKER_CONCURRENCY=1` when several checks may run at once, so each worker
+   controls its own Firefox window on its own display.
 
    When a headless growth run hits a check, the app automatically queues a
    visible login check for the same account, so no manual retry is needed. The
@@ -145,6 +177,18 @@ Run it under `tmux`, `screen`, `nohup`, or your own process manager:
 nohup python -m worker > worker.log 2>&1 &
 ```
 
+If the machine has no desktop, start a virtual display for the visible login
+checks (the screenshot stream works there too):
+
+```bash
+Xvfb :99 -screen 0 1280x1024x24 &
+DISPLAY=:99 WORKER_VERIFY_VISIBLE=true python -m worker
+```
+
+`DISPLAY` must be set for the process that launches Firefox. Keep one worker
+process per display; with `WORKER_CONCURRENCY=1` each process owns one Firefox
+window.
+
 ## How a run works
 
 1. `claim` returns a `job` (`id`, `type`, `payload`) and the account
@@ -152,9 +196,10 @@ nohup python -m worker > worker.log 2>&1 &
 2. The worker decrypts the password and constructs `InstaPy(...)` with
    `log_handler=InstaPyLogHandler(...)`.
 3. `login()` runs; on failure the job is reported as failed.
-4. For `growth_run`, phases run in order — `like_by_tags`, `follow_by_tags`,
-   `interact_by_users`, `like_by_locations`, `story_by_tags`, `unfollow_users` —
-   each guarded so one failure doesn't abort the rest.
+4. For `growth_run`, the unfollow cleanups (`unfollow_inactive`,
+   `unfollow_users`) run first, followed by `like_by_tags`, `follow_by_tags`,
+   `interact_by_users`, `like_by_locations`, `story_by_tags` — each guarded so
+   one failure doesn't abort the rest.
 5. Progress is reported along the way; events are batched and flushed.
 6. `complete` sends counters read from the InstaPy instance
    (`liked_img`, `stories_liked`, `liked_comments`, `followed`, `unfollowed`,

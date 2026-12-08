@@ -8,6 +8,7 @@ import requests
 # import exceptions
 from selenium.common.exceptions import NoSuchElementException, WebDriverException
 from selenium.webdriver.common.by import By
+from selenium.webdriver.common.keys import Keys
 
 from .settings import Settings
 
@@ -188,8 +189,16 @@ def _fetch_story_media_from_api(session, headers, username, logger):
     except ValueError:
         return None
 
+    return _story_media_from_payload(payload, user_id)
+
+
+def _story_media_from_payload(payload, reel_id=None):
+    """Turn a ``reels_media`` API payload into the normalized media dict."""
+    if not isinstance(payload, dict):
+        return None
+
     reels = payload.get("reels") or {}
-    media = reels.get(user_id)
+    media = reels.get(reel_id) if reel_id else None
     if media is None and reels:
         media = next(iter(reels.values()))
     if not isinstance(media, dict):
@@ -202,14 +211,11 @@ def _fetch_story_media_from_api(session, headers, username, logger):
         if not isinstance(item, dict):
             continue
         item = dict(item)
-        item.setdefault(
-            "taken_at_timestamp",
-            item.get("taken_at") or 0,
-        )
+        item.setdefault("taken_at_timestamp", item.get("taken_at") or 0)
         items.append(item)
     media["items"] = items
     media.setdefault("seen", 0)
-    media["_reel_id"] = user_id
+    media["_reel_id"] = reel_id
     return media
 
 
@@ -448,6 +454,117 @@ def get_story_data(
     return {"status": "ok", "reels_cnt": reels_cnt, "liked_cnt": liked_cnt}
 
 
+# The direct story viewer is the only story source Instagram still serves to
+# the web client: the old `feed/reels_media` API answers with the logged-out
+# 404 page, so story metadata cannot be read from it anymore.
+_STORY_ITEM_LIMIT = 30
+
+
+def _click_first(browser, xpath):
+    """Click the first matching element; return True when one was clicked."""
+    try:
+        elements = browser.find_elements(By.XPATH, xpath)
+    except Exception:
+        return False
+
+    for element in elements:
+        try:
+            element.click()
+            return True
+        except Exception:
+            continue
+    return False
+
+
+def _advance_story(browser):
+    """Move to the next story segment."""
+    try:
+        body = browser.find_element(By.TAG_NAME, "body")
+        body.send_keys(Keys.ARROW_RIGHT)
+        return True
+    except Exception:
+        return _click_first(
+            browser, "//div[@role='button'][@aria-label='Next']"
+        )
+
+
+def _like_current_story(browser, logger, username):
+    """Like the open story segment."""
+    xpath = (
+        "//*[local-name()='svg'][@aria-label='Like']"
+        "/ancestor::div[@role='button'][1]"
+        " | //*[local-name()='svg'][@aria-label='Like']"
+    )
+    if _click_first(browser, xpath):
+        logger.info("Liked story of {}".format(username))
+        return True
+    return False
+
+
+def _watch_story_for_user_in_dom(
+    browser,
+    username,
+    logger,
+    like=False,
+    like_percentage=100,
+    max_likes=None,
+    logfolder=None,
+):
+    """Watch a user's active stories straight from the story viewer.
+
+    ``/stories/<username>/`` redirects to the profile when the user has no
+    active stories, so that also tells us whether there is anything to watch.
+    """
+    story_link = "https://www.instagram.com/stories/{}/".format(username)
+    web_address_navigator(browser, story_link)
+    time.sleep(randint(2, 4))
+
+    if "/stories/" not in (browser.current_url or ""):
+        return {"status": "ok", "reels_cnt": 0, "liked_cnt": 0}
+
+    # The preview screen asks the viewer to confirm before loading the story.
+    _click_first(
+        browser, "//div[@role='button'][contains(., 'View story')]"
+    )
+    time.sleep(randint(1, 2))
+
+    reels_cnt = 0
+    liked_cnt = 0
+
+    for _ in range(_STORY_ITEM_LIMIT):
+        if "/stories/" not in (browser.current_url or ""):
+            break
+
+        reels_cnt += 1
+
+        if like and (max_likes is None or liked_cnt < max_likes):
+            if randint(1, 100) <= like_percentage:
+                if _like_current_story(browser, logger, username):
+                    liked_cnt += 1
+                    update_activity(
+                        browser,
+                        action="likes",
+                        state=None,
+                        logfolder=logfolder,
+                        logger=logger,
+                    )
+                    time.sleep(get_action_delay("story"))
+
+        time.sleep(2)
+        if not _advance_story(browser):
+            break
+        # Let the viewer update its URL before deciding whether another
+        # segment is available, otherwise the last segment can be counted
+        # twice.
+        time.sleep(1)
+
+    return {
+        "status": "ok",
+        "reels_cnt": reels_cnt,
+        "liked_cnt": liked_cnt,
+    }
+
+
 def watch_story(
     browser,
     elem,
@@ -469,11 +586,40 @@ def watch_story(
     # make sure we work with a lower case elem
     elem = elem.lower()
 
-    if action_type == "tag":
-        story_link = "https://www.instagram.com/explore/tags/{}".format(elem)
+    if action_type != "tag":
+        story_data = _watch_story_for_user_in_dom(
+            browser,
+            elem,
+            logger,
+            like=like,
+            like_percentage=like_percentage,
+            max_likes=max_likes,
+            logfolder=logfolder,
+        )
+        result = {
+            "reels": story_data.get("reels_cnt", 0),
+            "liked": story_data.get("liked_cnt", 0),
+            "status": "ok",
+        }
+        if result["reels"] == 0:
+            logger.info(
+                "No stories to watch (either there is none) or we have "
+                "already watched everything"
+            )
+        else:
+            logger.info(
+                "Watched {} reels from user: {}".format(
+                    result["reels"], elem.encode("utf-8")
+                )
+            )
+            if result["liked"]:
+                logger.info(
+                    "Story likes: {} for {}".format(result["liked"], elem)
+                )
+        time.sleep(get_action_delay("story"))
+        return result
 
-    else:
-        story_link = "https://www.instagram.com/{}".format(elem)
+    story_link = "https://www.instagram.com/explore/tags/{}".format(elem)
 
     web_address_navigator(browser, story_link)
     # wait for the page to load

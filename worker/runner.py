@@ -11,7 +11,9 @@ import math
 import os
 import random
 import re
+import shutil
 import sqlite3
+import subprocess
 import sys
 import threading
 import time
@@ -63,6 +65,107 @@ def _clean_text(value: Any, limit: int) -> str | None:
     if not cleaned:
         return None
     return cleaned[:limit]
+
+
+# Instagram renders counts with Latin or Persian digits/abbreviations
+# ("1.2K followers", "۳۶ دنبال‌کننده", "۱٫۲ میلیون"). Normalising before
+# parsing lets one code path read the meta description, the header DOM and
+# the embedded JSON alike.
+_DIGIT_TRANSLATION = str.maketrans(
+    "۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"
+)
+_COUNT_MULTIPLIERS = {
+    "": 1,
+    "k": 1_000,
+    "m": 1_000_000,
+    "b": 1_000_000_000,
+    "هزار": 1_000,
+    "میلیون": 1_000_000,
+    "میلیارد": 1_000_000_000,
+}
+
+# Labels Instagram uses in the profile header and in the meta description.
+_PROFILE_COUNT_LABELS = {
+    "followers": (
+        "followers",
+        "follower",
+        "denbal konande",
+        "دنبال‌کنندگان",
+        "دنبال‌کننده",
+        "فالوورها",
+        "فالوور",
+    ),
+    "following": (
+        "following",
+        "دنبال‌شده‌ها",
+        "دنبال‌شده",
+        "فالووینگ",
+    ),
+    "posts": ("posts", "post", "پست‌ها", "پست"),
+}
+
+
+def _count_value(raw: str) -> int | None:
+    """Parse ``1,234`` / ``1.2K`` / ``۳۶`` / ``۱٫۲ میلیون`` into an int."""
+    text = raw.translate(_DIGIT_TRANSLATION).strip().lower()
+    text = text.replace(",", "").replace("٬", "").replace("\u200c", "")
+    text = " ".join(text.split())
+    match = re.fullmatch(r"([\d۰-۹٠-٩]+(?:[.٫]\d+)?)\s*(k|m|b|هزار|میلیون|میلیارد)?", text)
+    if match is None:
+        return None
+    try:
+        number = float(match.group(1).replace("٫", "."))
+    except ValueError:
+        return None
+    return int(number * _COUNT_MULTIPLIERS.get(match.group(2) or "", 1))
+
+
+def _extract_profile_counts(text: str) -> dict[str, int]:
+    """Read follower/following/post counts from a free-form profile text."""
+    if not text:
+        return {}
+
+    normalized = text.translate(_DIGIT_TRANSLATION)
+    counts: dict[str, int] = {}
+    for key, labels in _PROFILE_COUNT_LABELS.items():
+        for label in labels:
+            match = re.search(
+                r"([\d۰-۹٠-٩][\d۰-۹٠-٩.,٬٫]*(?:\s*(?:k|m|b|هزار|میلیون|میلیارد))?)"
+                r"\s+" + re.escape(label) + r"(?:\b|$)",
+                normalized,
+                re.I,
+            )
+            if match is None:
+                continue
+            value = _count_value(match.group(1))
+            if value is not None:
+                counts[key] = value
+                break
+    return counts
+
+
+def _json_field(source: str, name: str) -> str | None:
+    """Return a JSON string field from a page's embedded state blob."""
+    match = re.search(
+        r'"' + re.escape(name) + r'"\s*:\s*"((?:\\.|[^"\\])*)"', source
+    )
+    if match is None:
+        return None
+    try:
+        value = json.loads('"' + match.group(1) + '"')
+    except ValueError:
+        value = match.group(1)
+    return value if isinstance(value, str) else None
+
+
+def _json_int(source: str, name: str) -> int | None:
+    match = re.search(r'"' + re.escape(name) + r'"\s*:\s*(\d+)', source)
+    if match is None:
+        return None
+    try:
+        return int(match.group(1))
+    except ValueError:
+        return None
 
 
 def _challenge_pending() -> str | None:
@@ -209,6 +312,424 @@ def _challenge_screenshot(
         return None
     encoded = f"data:image/png;base64,{data}"
     return encoded if len(encoded) <= MAX_CHALLENGE_SCREENSHOT else None
+
+
+# -- live browser view ----------------------------------------------------
+#
+# A remote user cannot see the worker's Firefox window, and solving the check
+# in their own browser does not create a session in the worker. So the worker
+# streams its viewport to the account page and applies the clicks/keystrokes
+# the user sends back. xdotool gives us real OS input (so reCAPTCHA iframes and
+# canvas challenges behave normally); Selenium is a best-effort fallback.
+
+MAX_REMOTE_FRAME = 1_500_000
+REMOTE_FRAME_WIDTH = 1100
+
+
+def _viewport_frame(
+    browser: Any,
+    max_width: int = REMOTE_FRAME_WIDTH,
+    quality: int = 60,
+) -> tuple[str | None, int, int]:
+    """Capture the current viewport as a small JPEG data URL.
+
+    Returns ``(image, width, height)`` where the size is the rendered image
+    size, so the dashboard keeps the correct aspect ratio.
+    """
+    try:
+        raw = browser.get_screenshot_as_png()
+    except Exception:  # noqa: BLE001 - the driver may be mid-navigation
+        return None, 0, 0
+    if not raw:
+        return None, 0, 0
+
+    try:
+        from PIL import Image  # type: ignore import-not-found
+
+        image = Image.open(io.BytesIO(raw))
+        width, height = image.size
+        image.thumbnail((max_width, max_width))
+        width, height = image.size
+        image = image.convert("RGB")
+        buffer = io.BytesIO()
+        image.save(buffer, format="JPEG", quality=quality, optimize=True)
+        data = base64.b64encode(buffer.getvalue()).decode("ascii")
+        encoded = f"data:image/jpeg;base64,{data}"
+        if len(encoded) <= MAX_REMOTE_FRAME:
+            return encoded, width, height
+    except Exception:  # noqa: BLE001 - fall through to the raw screenshot
+        pass
+
+    try:
+        width = int(browser.execute_script("return window.innerWidth") or 0)
+        height = int(browser.execute_script("return window.innerHeight") or 0)
+        data = base64.b64encode(raw).decode("ascii")
+        encoded = f"data:image/png;base64,{data}"
+        if width > 0 and height > 0 and len(encoded) <= MAX_REMOTE_FRAME:
+            return encoded, width, height
+    except Exception:  # noqa: BLE001
+        pass
+    return None, 0, 0
+
+
+def _session_is_authorized(instapy: Any, username: str) -> bool:
+    """Return True when the browser already has a usable Instagram session.
+
+    Only the logged-in navigation bar is probed. InstaPy's
+    ``check_authorization`` falls back to reloading the page when the legacy
+    ``window._sharedData`` is missing (as it is on modern Instagram), which can
+    interrupt a post-CAPTCHA redirect. Login/challenge URLs and a visible login
+    form are rejected first, so a logged-out page cannot be mistaken for a
+    session.
+    """
+    try:
+        from selenium.webdriver.common.by import By  # type: ignore
+
+        from instapy.login_util import login_form_visible  # type: ignore
+        from instapy.xpath import read_xpath  # type: ignore
+
+        browser = instapy.browser
+        url = (browser.current_url or "").lower()
+        if any(
+            marker in url
+            for marker in (
+                "/accounts/login",
+                "/accounts/emailsignup",
+                "/challenge",
+                "/auth_platform/",
+                "/accounts/suspended",
+                "/accounts/suspension",
+            )
+        ):
+            return False
+        if login_form_visible(browser):
+            return False
+        return bool(
+            browser.find_elements(
+                By.XPATH, read_xpath("login_user", "nav")
+            )
+        )
+    except Exception:  # noqa: BLE001 - an unreadable page is not a session
+        return False
+
+
+def _save_session_cookies(instapy: Any, username: str) -> None:
+    """Persist the cookies of a session that Instagram just accepted."""
+    try:
+        from instapy.login_util import save_login_cookies  # type: ignore
+
+        save_login_cookies(instapy.browser, username, instapy.logfolder)
+    except Exception as exc:  # noqa: BLE001 - the run can continue without it
+        logger.warning("Could not save Instagram cookies: %s", exc)
+
+
+class _RemoteBrowserControl:
+    """Apply dashboard clicks/keys to the visible Firefox window."""
+
+    _KEYS = {
+        "Enter": "Return",
+        "Tab": "Tab",
+        "Backspace": "BackSpace",
+        "Escape": "Escape",
+        "ArrowUp": "Up",
+        "ArrowDown": "Down",
+        "ArrowLeft": "Left",
+        "ArrowRight": "Right",
+    }
+
+    # Selenium's Keys constants use different names from xdotool.
+    _SELENIUM_KEYS = {
+        "Return": "RETURN",
+        "Tab": "TAB",
+        "BackSpace": "BACK_SPACE",
+        "Escape": "ESCAPE",
+        "Up": "ARROW_UP",
+        "Down": "ARROW_DOWN",
+        "Left": "ARROW_LEFT",
+        "Right": "ARROW_RIGHT",
+    }
+
+    def __init__(self, browser: Any):
+        self.browser = browser
+        self.xdotool = shutil.which("xdotool")
+        self._window: int | None = None
+        self._last_point: tuple[int, int] | None = None
+
+    # -- xdotool helpers --------------------------------------------------
+
+    def _run(self, *args: str, timeout: float = 3.0) -> bool:
+        if self.xdotool is None:
+            return False
+        try:
+            result = subprocess.run(
+                [self.xdotool, *args],
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+            )
+            return result.returncode == 0
+        except (OSError, subprocess.SubprocessError) as exc:
+            logger.debug("xdotool %s failed: %s", " ".join(args), exc)
+            return False
+
+    def _window_id(self) -> int | None:
+        if self._window is not None:
+            return self._window
+        for query in (
+            ("search", "--onlyvisible", "--class", "firefox"),
+            ("search", "--onlyvisible", "--class", "Firefox"),
+            ("search", "--onlyvisible", "--class", "Navigator"),
+            ("search", "--onlyvisible", "--name", "Mozilla Firefox"),
+            ("search", "--class", "firefox"),
+        ):
+            if self.xdotool is None:
+                return None
+            try:
+                result = subprocess.run(
+                    [self.xdotool, *query],
+                    capture_output=True,
+                    text=True,
+                    timeout=3.0,
+                    check=False,
+                )
+            except (OSError, subprocess.SubprocessError):
+                continue
+            ids = [
+                int(value)
+                for value in result.stdout.split()
+                if value.strip().isdigit()
+            ]
+            if ids:
+                # The last window is normally the most recently opened one.
+                self._window = ids[-1]
+                return self._window
+        return None
+
+    def _focus(self) -> bool:
+        window = self._window_id()
+        if window is None:
+            return False
+        if self._run("windowactivate", "--sync", str(window)):
+            return True
+        # Xvfb often has no window manager, where `windowactivate` fails but
+        # `windowfocus` still delivers input to the window.
+        return self._run("windowfocus", "--sync", str(window))
+
+    def _viewport(self) -> tuple[float, float, float, float] | None:
+        try:
+            values = self.browser.execute_script(
+                "return [window.mozInnerScreenX, window.mozInnerScreenY,"
+                " window.innerWidth, window.innerHeight];"
+            )
+            if values and len(values) == 4:
+                return tuple(float(value) for value in values)
+        except Exception:  # noqa: BLE001 - Chromium and old drivers
+            pass
+
+        try:
+            rect = self.browser.get_window_rect()
+            inner = self.browser.execute_script(
+                "return [window.innerWidth, window.innerHeight,"
+                " window.outerWidth, window.outerHeight];"
+            )
+            inner_width, inner_height, outer_width, outer_height = (
+                float(value) for value in inner
+            )
+            left = float(rect["x"]) + max(0.0, (outer_width - inner_width) / 2)
+            top = float(rect["y"]) + max(0.0, outer_height - inner_height)
+            return left, top, inner_width, inner_height
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _point(self, x: float, y: float) -> tuple[int, int] | None:
+        viewport = self._viewport()
+        if viewport is None:
+            return None
+        left, top, width, height = viewport
+        return (
+            int(left + max(0.0, min(1.0, x)) * width),
+            int(top + max(0.0, min(1.0, y)) * height),
+        )
+
+    # -- public input API -------------------------------------------------
+
+    def click(self, x: float, y: float) -> bool:
+        point = self._point(x, y)
+        if point is None:
+            return self._selenium_click(x, y)
+        if self.xdotool is not None:
+            if not self._focus():
+                return self._selenium_click(x, y)
+            self._run("mousemove", "--sync", str(point[0]), str(point[1]))
+            self._last_point = point
+            return self._run("click", "1")
+        return self._selenium_click(x, y)
+
+    def scroll(self, dy: float) -> bool:
+        if self.xdotool is None:
+            try:
+                self.browser.execute_script(
+                    "window.scrollBy(0, arguments[0])", float(dy)
+                )
+                return True
+            except Exception:  # noqa: BLE001
+                return False
+
+        if not self._focus():
+            return False
+        point = self._last_point
+        if point is None:
+            viewport = self._viewport()
+            if viewport is None:
+                return False
+            left, top, width, height = viewport
+            point = (int(left + width / 2), int(top + height / 2))
+        self._run("mousemove", "--sync", str(point[0]), str(point[1]))
+        steps = max(1, min(8, int(abs(dy) / 120) + 1))
+        button = "4" if dy < 0 else "5"
+        for _ in range(steps):
+            self._run("click", button)
+        return True
+
+    def type_text(self, text: str) -> bool:
+        if self.xdotool is not None:
+            if not self._focus():
+                return self._selenium_type(text)
+            args = [
+                "type",
+                "--clearmodifiers",
+                "--delay",
+                "25",
+            ]
+            # Text starting with "-" would otherwise be parsed as an option.
+            if text.startswith("-"):
+                args.append("--")
+            args.append(text[:200])
+            return self._run(*args, timeout=10.0)
+        return self._selenium_type(text)
+
+    def press(self, key: str) -> bool:
+        mapped = self._KEYS.get(key)
+        if mapped is None:
+            return False
+        if self.xdotool is not None:
+            if not self._focus():
+                return self._selenium_key(mapped)
+            return self._run("key", "--clearmodifiers", mapped)
+        return self._selenium_key(mapped)
+
+    # -- Selenium fallback ------------------------------------------------
+
+    def _origin(self) -> Any:
+        try:
+            return self.browser.execute_script(
+                "var d = document.getElementById('__growly_origin');"
+                "if (!d) {"
+                "  d = document.createElement('div');"
+                "  d.id = '__growly_origin';"
+                "  d.style.cssText = 'position:fixed;left:0;top:0;width:1px;"
+                "height:1px;opacity:0;pointer-events:none;z-index:2147483647';"
+                "  document.documentElement.appendChild(d);"
+                "}"
+                "return d;"
+            )
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _selenium_click(self, x: float, y: float) -> bool:
+        try:
+            from selenium.webdriver.common.action_chains import ActionChains
+
+            origin = self._origin()
+            viewport = self._viewport()
+            if origin is None or viewport is None:
+                return False
+            _, _, width, height = viewport
+            ActionChains(self.browser).move_to_element_with_offset(
+                origin,
+                max(0.0, min(1.0, x)) * width - 0.5,
+                max(0.0, min(1.0, y)) * height - 0.5,
+            ).click().perform()
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _selenium_type(self, text: str) -> bool:
+        try:
+            from selenium.webdriver.common.action_chains import ActionChains
+
+            ActionChains(self.browser).send_keys(text[:200]).perform()
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _selenium_key(self, key: str) -> bool:
+        try:
+            from selenium.webdriver.common.action_chains import ActionChains
+            from selenium.webdriver.common.keys import Keys
+
+            name = self._SELENIUM_KEYS.get(key, key)
+            value = getattr(Keys, name, None)
+            if value is None:
+                return False
+            ActionChains(self.browser).send_keys(value).perform()
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
+
+def _apply_remote_events(control: _RemoteBrowserControl, events: Any) -> None:
+    """Apply dashboard input to the worker's browser, ignoring bad events."""
+    if not isinstance(events, list):
+        return
+    for event in events:
+        if not isinstance(event, dict):
+            continue
+        kind = event.get("type")
+        try:
+            if kind == "click":
+                control.click(float(event.get("x", 0)), float(event.get("y", 0)))
+            elif kind == "text":
+                text = event.get("text")
+                if isinstance(text, str) and text:
+                    control.type_text(text[:200])
+            elif kind == "key":
+                key = event.get("key")
+                if isinstance(key, str):
+                    control.press(key)
+            elif kind == "scroll":
+                control.scroll(float(event.get("dy", 0)))
+        except (TypeError, ValueError):
+            continue
+
+
+def _publish_remote_frame(api: WorkerApi, job_id: str, browser: Any) -> None:
+    image, width, height = _viewport_frame(browser)
+    if not image:
+        return
+    try:
+        api.browser_frame(
+            job_id,
+            image,
+            width,
+            height,
+            page_url=_challenge_page_url(browser),
+        )
+    except Exception as exc:  # noqa: BLE001 - a dropped frame is not fatal
+        logger.debug("Could not publish browser frame: %s", exc)
+
+
+def _detect_challenge(
+    challenge_util: Any, browser: Any, check_text: bool = True
+) -> str | None:
+    """Call the challenge detector, tolerating older test doubles."""
+    try:
+        return challenge_util.detect_security_challenge(
+            browser, check_text=check_text
+        )
+    except TypeError:
+        return challenge_util.detect_security_challenge(browser)
 
 
 def _per_run_limit(daily_cap: int, runs_per_day: int, fallback: int) -> int:
@@ -376,7 +897,13 @@ def _parse_proxy(proxy_url: str | None) -> dict[str, Any]:
         return {}
     parsed = urlparse(proxy_url if "://" in proxy_url else f"http://{proxy_url}")
     if not parsed.hostname or not parsed.port:
-        logger.warning("Ignoring unparseable proxy URL: %s", proxy_url)
+        # Never log the raw URL: proxies commonly embed user:password.
+        logger.warning(
+            "Ignoring unparseable proxy URL (scheme=%s, host=%s, port=%s)",
+            parsed.scheme or "none",
+            bool(parsed.hostname),
+            bool(parsed.port),
+        )
         return {}
     if parsed.scheme not in {"http", "https"}:
         logger.warning(
@@ -767,8 +1294,8 @@ class JobRunner:
                 challenge = _consume_challenge()
             if challenge and use_visible_verification:
                 # The browser is visible with the account's real session. Let
-                # the user complete the check in that window and continue the
-                # run instead of parking it for a later retry.
+                # the user complete the check there (through the dashboard's
+                # live view) and continue the run instead of parking it.
                 challenge = self._wait_for_visible_verification(
                     instapy,
                     job["id"],
@@ -779,6 +1306,11 @@ class JobRunner:
                     cancel_event,
                     login_util,
                     challenge_util,
+                )
+            if challenge == "login":
+                raise RuntimeError(
+                    "Instagram did not confirm the session after verification. "
+                    "Check the credentials or proxy."
                 )
             if challenge:
                 self._defer_security_check(
@@ -802,9 +1334,15 @@ class JobRunner:
 
             # Capture the public profile details (name, bio, avatar) while the
             # session is fresh. This feeds the dashboard's page-information
-            # section and never fails the job.
-            profile_info = self._fetch_profile_info(instapy, username)
-            progress(60)
+            # section and never fails the job. A growth run changes the
+            # account's own counts (follows/unfollows), so for those the
+            # snapshot is taken *after* the actions below.
+            profile_info: dict[str, Any] = {}
+            if job_type != "growth_run":
+                profile_info = self._fetch_profile_info(instapy, username)
+                progress(60)
+            else:
+                progress(30)
 
             challenge = _consume_challenge()
             if challenge:
@@ -866,10 +1404,24 @@ class JobRunner:
             if cancel_event.is_set():
                 raise JobCanceled("Job canceled by the user")
 
+            # Growth actions changed the account's follower/following counts,
+            # so read the profile again now that the run is finished. A
+            # challenge during this (read-only) navigation must not discard a
+            # completed run; the next sync retries the snapshot.
+            if job_type == "growth_run":
+                profile_info = self._fetch_profile_info(instapy, username)
+                if _consume_challenge():
+                    profile_info = {}
+                progress(95)
+
             report.update(profile_info)
             report["result"] = {
                 "jobType": job_type,
                 "events": sink.stats,
+                "profile": {
+                    key: profile_info.get(key)
+                    for key in ("followers", "following", "posts", "fullName")
+                },
             }
             progress(100)
 
@@ -906,23 +1458,37 @@ class JobRunner:
         login_util: Any,
         challenge_util: Any,
     ) -> str | None:
-        """Wait for the user to finish a check in the visible Firefox window.
+        """Wait for a human to clear a check in the worker's browser.
 
-        Returns ``None`` once the session is usable again, or the last reason
-        when the wait times out so the caller can park the job.
+        The dashboard shows a live view of the worker's viewport and sends
+        clicks/keystrokes back. The worker only reports success after it has
+        proven the browser holds a real Instagram session; it never assumes
+        that "the challenge page disappeared" means the user is signed in.
+
+        Returns ``None`` once the session is usable again, ``"login"`` when the
+        login itself failed, or the last challenge reason on timeout.
         """
-        message = (
-            f"Instagram is showing a {reason} check for @{username}. A Firefox "
-            "window is open on the worker machine; complete the check there. "
-            "The worker will continue automatically."
-        )
+        remote_enabled = bool(getattr(self._config, "remote_view", False))
+        if remote_enabled:
+            message = (
+                f"Instagram is showing a {reason} check for @{username}. A "
+                "live view of the worker's browser is available on the account "
+                "page; complete the check there. The worker continues "
+                "automatically."
+            )
+        else:
+            message = (
+                f"Instagram is showing a {reason} check for @{username}. "
+                "Complete it in the Firefox window on the worker machine. The "
+                "worker continues automatically."
+            )
         logger.warning(message)
         sink.add("warning", message=message)
         sink.flush()
         progress(25)
 
-        # Tell the dashboard a human check is in progress so it can show a
-        # spinner and a clear message while the user works in the window.
+        # Tell the dashboard a human check is in progress so it can show the
+        # live view and a clear message while the user works in the window.
         try:
             active = self._api.verification_pending(job_id, reason, message)
         except Exception as exc:  # noqa: BLE001 - keep the verification going
@@ -931,90 +1497,223 @@ class JobRunner:
         if not active:
             raise JobCanceled("Job is no longer running")
 
+        remote = (
+            _RemoteBrowserControl(instapy.browser) if remote_enabled else None
+        )
+        if remote is not None:
+            if remote.xdotool is None:
+                logger.warning(
+                    "xdotool is not installed; live view clicks/keys will use "
+                    "the slower Selenium fallback. Install xdotool for "
+                    "reliable interaction with reCAPTCHA."
+                )
+            _publish_remote_frame(self._api, job_id, instapy.browser)
+
         deadline = time.monotonic() + max(
             1.0, self._config.verify_timeout_seconds
         )
         poll_seconds = max(0.2, self._config.verify_poll_seconds)
+        frame_seconds = max(
+            0.3, getattr(self._config, "remote_frame_seconds", 0.7)
+        )
+        loop_seconds = min(poll_seconds, frame_seconds)
+        next_frame_at = time.monotonic() + frame_seconds
+        next_full_check_at = time.monotonic() + 2.0
         last_reason = reason
+        cleared_logged = False
+        cleared_since: float | None = None
 
-        while time.monotonic() < deadline:
-            if cancel_event.is_set():
-                raise JobCanceled("Job canceled by the user")
-
-            try:
-                current = challenge_util.detect_security_challenge(
-                    instapy.browser
-                )
-            except Exception:  # noqa: BLE001 - the page may be mid-navigation
-                current = None
-
-            if current is not None:
-                last_reason = current
-                time.sleep(poll_seconds)
-                continue
-
-            # The challenge page is gone. The user probably clicked through;
-            # retry the login so InstaPy can confirm the session and continue.
-            logger.info(
-                "Verification page cleared for @%s; confirming the login",
-                username,
-            )
+        def finish() -> None:
             try:
                 instapy.aborting = False
             except Exception:  # noqa: BLE001
                 pass
             login_util.consume_login_challenge()
             challenge_util.clear_challenge()
-            login_util.set_security_code_provider(
-                lambda: self._verification_code(
-                    job_id,
-                    username,
-                    sink,
-                    progress,
-                    should_stop=cancel_event.is_set,
-                )
-            )
-            login_util.set_abort_provider(cancel_event.is_set)
             try:
-                instapy.login()
-            except login_util.LoginAborted as exc:
-                raise JobCanceled("Login canceled by the user") from exc
-            finally:
-                login_util.set_security_code_provider(None)
-                login_util.set_abort_provider(None)
-
-            challenge_util.clear_challenge()
-            still = login_util.consume_login_challenge()
-            if still:
-                last_reason = still
-                logger.info(
-                    "Instagram still shows a %s check; waiting for @%s",
-                    still,
-                    username,
-                )
-                time.sleep(poll_seconds)
-                continue
-
-            if not getattr(instapy, "aborting", False):
-                try:
-                    self._api.verification_cleared(job_id)
-                except Exception as exc:  # noqa: BLE001 - cleanup is best effort
-                    logger.warning(
-                        "Could not clear verification progress: %s", exc
-                    )
-                progress(60)
-                sink.add(
-                    "login",
-                    message=f"Verified @{username} and signed in",
-                )
-                sink.flush()
-                return None
-
-            logger.info(
-                "Login still not confirmed for @%s; waiting for the check",
-                username,
+                self._api.verification_cleared(job_id)
+            except Exception as exc:  # noqa: BLE001 - cleanup is best effort
+                logger.warning("Could not clear verification progress: %s", exc)
+            progress(60)
+            sink.add(
+                "login",
+                message=f"Verified @{username} and signed in",
             )
-            time.sleep(poll_seconds)
+            sink.flush()
+
+        try:
+            while time.monotonic() < deadline:
+                if cancel_event.is_set():
+                    raise JobCanceled("Job canceled by the user")
+
+                # Apply anything the user clicked or typed in the live view.
+                if remote is not None:
+                    try:
+                        _apply_remote_events(
+                            remote, self._api.browser_input(job_id)
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        logger.debug("Could not read live view input: %s", exc)
+
+                now = time.monotonic()
+                try:
+                    # URL-only checks are cheap enough to run every loop. The
+                    # text overlay check is slower, so run it periodically.
+                    current = _detect_challenge(
+                        challenge_util, instapy.browser, check_text=False
+                    )
+                    if current is None and now >= next_full_check_at:
+                        next_full_check_at = now + 2.0
+                        current = _detect_challenge(
+                            challenge_util, instapy.browser
+                        )
+                except Exception:  # noqa: BLE001 - page may be navigating
+                    current = None
+
+                if remote is not None and now >= next_frame_at:
+                    next_frame_at = time.monotonic() + frame_seconds
+                    _publish_remote_frame(
+                        self._api, job_id, instapy.browser
+                    )
+
+                if current is not None:
+                    last_reason = current
+                    cleared_logged = False
+                    cleared_since = None
+                    time.sleep(loop_seconds)
+                    continue
+
+                if not cleared_logged:
+                    cleared_logged = True
+                    cleared_since = now
+                    logger.info(
+                        "Verification page cleared for @%s; confirming the "
+                        "session",
+                        username,
+                    )
+
+                # The check is gone. First ask Instagram whether this browser
+                # actually has a session. Re-running the password login here
+                # was the bug: after a solved CAPTCHA the login form no longer
+                # exists, so InstaPy marked the run as failed.
+                if _session_is_authorized(instapy, username):
+                    # Fast URL-only checks can miss an overlay on the normal
+                    # feed, so confirm the page text once before declaring
+                    # victory. This also avoids accepting a session while the
+                    # challenge is still visible.
+                    try:
+                        still = _detect_challenge(
+                            challenge_util, instapy.browser
+                        )
+                    except Exception:  # noqa: BLE001
+                        still = None
+                    if still is not None:
+                        last_reason = still
+                        cleared_logged = False
+                        time.sleep(loop_seconds)
+                        continue
+
+                    _save_session_cookies(instapy, username)
+                    logger.info(
+                        "Session confirmed for @%s after verification",
+                        username,
+                    )
+                    finish()
+                    return None
+
+                # Only enter credentials when Instagram is really showing the
+                # login page. A form that is still not visible after a few
+                # seconds means Instagram is showing its "Log in" landing page
+                # or is still redirecting; InstaPy can handle both, and its
+                # in-place session check keeps a slow redirect safe. Wait a
+                # moment first so a post-CAPTCHA redirect is not interrupted.
+                form_visible = getattr(
+                    login_util, "login_form_visible", None
+                )
+                form_showing = (
+                    form_visible is None or form_visible(instapy.browser)
+                )
+                grace_elapsed = (
+                    cleared_since is not None
+                    and now - cleared_since >= 6.0
+                )
+                if form_showing or grace_elapsed:
+                    # Before navigating away, make sure this is not a challenge
+                    # overlay that the URL-only check missed.
+                    if not form_showing:
+                        try:
+                            still = _detect_challenge(
+                                challenge_util, instapy.browser
+                            )
+                        except Exception:  # noqa: BLE001
+                            still = None
+                        if still is not None:
+                            last_reason = still
+                            cleared_logged = False
+                            cleared_since = None
+                            time.sleep(loop_seconds)
+                            continue
+
+                    logger.info(
+                        "%s for @%s; submitting credentials",
+                        "Login form visible"
+                        if form_showing
+                        else "Login page settled",
+                        username,
+                    )
+                    try:
+                        instapy.aborting = False
+                    except Exception:  # noqa: BLE001
+                        pass
+                    login_util.consume_login_challenge()
+                    challenge_util.clear_challenge()
+                    login_util.set_security_code_provider(
+                        lambda: self._verification_code(
+                            job_id,
+                            username,
+                            sink,
+                            progress,
+                            should_stop=cancel_event.is_set,
+                        )
+                    )
+                    login_util.set_abort_provider(cancel_event.is_set)
+                    try:
+                        instapy.login()
+                    except login_util.LoginAborted as exc:
+                        raise JobCanceled(
+                            "Login canceled by the user"
+                        ) from exc
+                    finally:
+                        login_util.set_security_code_provider(None)
+                        login_util.set_abort_provider(None)
+
+                    challenge_util.clear_challenge()
+                    still = login_util.consume_login_challenge()
+                    if still:
+                        last_reason = still
+                        logger.info(
+                            "Instagram still shows a %s check for @%s",
+                            still,
+                            username,
+                        )
+                        time.sleep(loop_seconds)
+                        continue
+
+                    if not getattr(instapy, "aborting", False):
+                        _save_session_cookies(instapy, username)
+                        finish()
+                        return None
+
+                    logger.warning(
+                        "Login was rejected for @%s after verification",
+                        username,
+                    )
+                    return "login"
+
+                time.sleep(loop_seconds)
+        finally:
+            if remote is not None:
+                self._api.close_browser_view(job_id)
 
         logger.warning(
             "Visible verification for @%s timed out after %ss",
@@ -1034,20 +1733,24 @@ class JobRunner:
         """Park the job and tell the dashboard Instagram needs human action."""
         if reason == "recaptcha":
             message = (
-                f"Instagram is asking for a reCAPTCHA for @{username}. Complete "
-                "it in the worker's browser window, then retry from the "
-                "dashboard."
+                f"Instagram is asking for a reCAPTCHA for @{username}. Press "
+                "“Retry verification” on the dashboard and complete it in the "
+                "live browser view, or in the worker's Firefox window if the "
+                "worker has no display."
             )
         elif reason == "suspended":
             message = (
                 f"Instagram is showing a suspension or 'Confirm you're human' "
-                f"page for @{username}. Complete the check for this account, "
-                "then retry from the dashboard."
+                f"page for @{username}. Press “Retry verification” on the "
+                "dashboard and complete the check in the live browser view, or "
+                "in the worker's Firefox window if it has no display."
             )
         else:
             message = (
-                f"Instagram is showing a security check for @{username}. "
-                "Complete it for this account, then retry from the dashboard."
+                f"Instagram is showing a security check for @{username}. Press "
+                "“Retry verification” on the dashboard and complete it in the "
+                "live browser view, or in the worker's Firefox window if it "
+                "has no display."
             )
 
         sink.add("warning", message=message)
@@ -1118,6 +1821,160 @@ class JobRunner:
             progress(50)
         return code
 
+    def _restrict_unfollowed(
+        self,
+        instapy: Any,
+        username: str,
+        unfollowed: set[str],
+        sink: EventSink,
+        message: str,
+    ) -> None:
+        """Record unfollowed users so the follow code will not re-follow them."""
+        if not unfollowed:
+            return
+
+        try:
+            from instapy.unfollow_util import (  # type: ignore import-not-found
+                follow_restriction,
+            )
+
+            for person in sorted(unfollowed):
+                follow_restriction("write", person, None, instapy.logger)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Could not record the unfollow restriction: %s", exc)
+
+        sink.add(
+            "info",
+            message=(
+                f"Unfollowed {len(unfollowed)} account(s) {message}; "
+                "they will not be followed again."
+            ),
+        )
+
+    def _unfollow_inactive(
+        self,
+        instapy: Any,
+        username: str,
+        settings: dict[str, Any],
+        sink: EventSink,
+        allowed: int,
+        should_stop: Any = None,
+    ) -> set[str]:
+        """Unfollow followed accounts that have stopped posting.
+
+        Only a slice of the followed pool is inspected each run. Accounts
+        Instagram cannot describe are treated as unknown and left alone, so a
+        temporary API failure never causes a mass unfollow.
+        """
+        if allowed <= 0:
+            return set()
+
+        days = max(1, _setting_int(settings, "inactiveDays", 90))
+        scan_limit = max(1, _setting_int(settings, "inactiveScanLimit", 40))
+
+        pool = _followed_pool_usernames(instapy.logfolder, username)
+        pool.discard(username)
+
+        protected: set[str] = set()
+        for attribute in ("dont_include", "white_list"):
+            protected.update(getattr(instapy, attribute, []) or [])
+        protected.update(str(value) for value in settings.get("ignoreUsers") or [])
+        protected.update(str(value) for value in settings.get("interactUsers") or [])
+        pool -= protected
+
+        if not pool:
+            sink.add(
+                "info",
+                message="No followed accounts available to check for inactivity.",
+            )
+            return set()
+
+        candidates = sorted(pool)
+        random.shuffle(candidates)
+        candidates = candidates[:scan_limit]
+        sink.add(
+            "info",
+            message=(
+                f"Checking {len(candidates)} followed account(s) for inactivity "
+                f"(no posts in {days} day(s))."
+            ),
+        )
+
+        try:
+            from instapy.relationship_tools import (  # type: ignore import-not-found
+                get_profile_activity,
+            )
+
+            activity = get_profile_activity(
+                instapy.browser,
+                candidates,
+                logger,
+                should_stop=should_stop,
+            )
+        except Exception as exc:  # noqa: BLE001
+            sink.add(
+                "error",
+                message=f"Could not check accounts for inactivity: {exc}",
+            )
+            logger.exception("Inactive account check failed")
+            return set()
+
+        cutoff = time.time() - days * 24 * 60 * 60
+        inactive: list[str] = []
+        unknown = 0
+        for name in candidates:
+            data = activity.get(name)
+            if not data:
+                unknown += 1
+                continue
+
+            posts = data.get("posts")
+            newest = data.get("last_post_at")
+            if posts == 0:
+                inactive.append(name)
+            elif newest is not None and newest < cutoff:
+                inactive.append(name)
+
+        sink.add(
+            "info",
+            message=(
+                f"Found {len(inactive)} inactive account(s); "
+                f"{unknown} could not be checked."
+            ),
+        )
+        if not inactive:
+            return set()
+
+        to_unfollow = inactive[:allowed]
+        before_pool = _followed_pool_usernames(instapy.logfolder, username)
+        try:
+            instapy.unfollow_users(
+                amount=len(to_unfollow),
+                custom_list_enabled=True,
+                custom_list=to_unfollow,
+                custom_list_param="all",
+                style="FIFO",
+                sleep_delay=0,
+            )
+        except Exception as exc:  # noqa: BLE001
+            sink.add(
+                "error",
+                message=f"Inactive unfollow task failed: {exc}",
+            )
+            logger.exception("Inactive unfollow failed")
+            return set()
+
+        after_pool = _followed_pool_usernames(instapy.logfolder, username)
+        removed = before_pool - after_pool
+        self._restrict_unfollowed(
+            instapy,
+            username,
+            removed,
+            sink,
+            f"that had not posted in {days} day(s)",
+        )
+        return removed
+
     def _run_growth(
         self,
         instapy: Any,
@@ -1129,6 +1986,7 @@ class JobRunner:
     ) -> dict[str, Any]:
         settings = payload.get("settings") or {}
         targets = payload.get("targets") or {}
+        username = (payload.get("account") or {}).get("username", "")
 
         hashtags = list(targets.get("hashtags") or [])
         users = list(targets.get("users") or [])
@@ -1151,6 +2009,42 @@ class JobRunner:
         unfollows_amount = _per_run_limit(
             int(settings.get("unfollowsPerDay") or 0), runs_per_day, 200
         )
+        unfollow_after_days = max(
+            0, _setting_int(settings, "unfollowAfterDays", 3)
+        )
+        inactive_days = max(1, _setting_int(settings, "inactiveDays", 90))
+        inactive_enabled = (
+            bool(settings.get("inactiveUnfollowEnabled")) and unfollows_amount > 0
+        )
+        nonfollow_enabled = (
+            bool(settings.get("unfollowEnabled"))
+            and unfollows_amount > 0
+            and unfollow_after_days > 0
+        )
+
+        def current_unfollow_budget(share: float = 1.0) -> int:
+            """Remaining unfollows for this run, capped by the hourly limit."""
+            if unfollows_amount <= 0:
+                return 0
+
+            daily_left = unfollows_amount
+            try:
+                from instapy.settings import Settings  # type: ignore import-not-found
+
+                usage = _today_usage(Settings, username)
+                daily_left = max(
+                    0,
+                    int(settings.get("unfollowsPerDay") or 0)
+                    - usage["unfollows"],
+                )
+            except Exception:  # noqa: BLE001 - usage is best effort
+                pass
+
+            hourly_cap = max(1, _setting_int(settings, "maxUnfollowsHourly", 12))
+            budget = min(unfollows_amount, daily_left, hourly_cap)
+            if budget <= 0:
+                return 0
+            return max(0, int(budget * share))
 
         self._configure(instapy, settings, hashtags, locations)
 
@@ -1215,17 +2109,69 @@ class JobRunner:
                 ("story_by_tags", lambda: instapy.story_by_tags(hashtags))
             )
 
-        if settings.get("unfollowEnabled") and unfollows_amount > 0:
-            phases.append(
+        unfollow_phases: list[tuple[str, Any]] = []
+
+        if inactive_enabled and inactive_days > 0:
+            inactive_share = 0.5 if nonfollow_enabled else 1.0
+            unfollow_phases.append(
                 (
-                    "unfollow_users",
-                    lambda: instapy.unfollow_users(
-                        amount=unfollows_amount,
-                        nonFollowers=True,
-                        sleep_delay=60,
+                    "unfollow_inactive",
+                    lambda: self._unfollow_inactive(
+                        instapy,
+                        username,
+                        settings,
+                        sink,
+                        current_unfollow_budget(inactive_share),
+                        should_stop=should_stop,
                     ),
                 )
             )
+
+        if nonfollow_enabled:
+
+            def unfollow_nonfollowers() -> None:
+                budget = current_unfollow_budget(
+                    0.5 if inactive_enabled else 1.0
+                )
+                if budget <= 0:
+                    sink.add(
+                        "info",
+                        message=(
+                            "Daily unfollow cap reached; skipping "
+                            "non-follower unfollows."
+                        ),
+                    )
+                    return
+
+                before_pool = _followed_pool_usernames(
+                    instapy.logfolder, username
+                )
+                instapy.unfollow_users(
+                    amount=budget,
+                    nonFollowers=True,
+                    style="FIFO",
+                    unfollow_after=unfollow_after_days * 24 * 60 * 60,
+                    sleep_delay=60,
+                )
+                after_pool = _followed_pool_usernames(
+                    instapy.logfolder, username
+                )
+                self._restrict_unfollowed(
+                    instapy,
+                    username,
+                    before_pool - after_pool,
+                    sink,
+                    (
+                        "that did not follow back within "
+                        f"{unfollow_after_days} day(s)"
+                    ),
+                )
+
+            unfollow_phases.append(("unfollow_users", unfollow_nonfollowers))
+
+        # Cleanups run before engagement so a long like/comment phase cannot
+        # consume the whole run and leave unfollows for next time.
+        phases[:0] = unfollow_phases
 
         total_phases = max(1, len(phases))
         if growth_state is not None:
@@ -1331,6 +2277,10 @@ class JobRunner:
 
         run_hashtags = bool(settings.get("hashtagTaskEnabled", True))
         run_unfollow = bool(settings.get("hashtagUnfollowTaskEnabled", True))
+        run_unfollow_inactive = bool(
+            settings.get("inactiveUnfollowEnabled", False)
+        )
+        inactive_days = max(1, _setting_int(settings, "inactiveDays", 90))
         run_comments = bool(settings.get("hashtagCommentsTaskEnabled", True))
         run_stories = bool(settings.get("hashtagStoriesTaskEnabled", True))
         like_stories = bool(settings.get("likeStories", True))
@@ -1378,7 +2328,7 @@ class JobRunner:
             _setting_int(settings, "replyPercentage", 50), 0, 100
         )
         unfollow_after_days = max(
-            0, _setting_int(settings, "unfollowAfterDays", 7)
+            0, _setting_int(settings, "unfollowAfterDays", 3)
         )
         like_comments_accounts = max(
             0, min(10, _setting_int(settings, "likeCommentsAccounts", 6))
@@ -1540,6 +2490,8 @@ class JobRunner:
         tasks: list[str] = []
         if run_unfollow:
             tasks.append("unfollow")
+        if run_unfollow_inactive:
+            tasks.append("unfollow_inactive")
         if run_hashtags:
             tasks.append("hashtags")
         if run_stories and story_accounts > 0:
@@ -1680,6 +2632,7 @@ class JobRunner:
         total_steps = (
             (len(hashtags) if run_hashtags else 0)
             + (1 if run_unfollow and unfollow_after_days > 0 else 0)
+            + (1 if run_unfollow_inactive and inactive_days > 0 else 0)
             + (1 if run_stories and story_accounts > 0 else 0)
             + (
                 1
@@ -1798,6 +2751,32 @@ class JobRunner:
             # enabled, even when the run cadence makes the share round to 0.
             return max(1, int(target * share))
 
+        def unfollow_budget(share: float = 1.0) -> int:
+            """Return this run's safe unfollow budget for one cleanup phase."""
+            usage = _today_usage(Settings, username)
+            daily_left = max(
+                0, daily_caps["unfollows"] - usage["unfollows"]
+            )
+            if daily_left <= 0:
+                return 0
+
+            hourly_cap = max(
+                1, _setting_int(settings, "maxUnfollowsHourly", 12)
+            )
+            delay_min = _setting_int(settings, "actionDelayMinSec", 2)
+            delay_max = max(
+                delay_min, _setting_int(settings, "actionDelayMaxSec", delay_min)
+            )
+            per_unfollow = max(15.0, (delay_min + delay_max) / 2 + 15.0)
+            remaining_seconds = max(
+                0.0, max_run_minutes * 60 - (time.monotonic() - started_at)
+            )
+            by_time = max(0, int((remaining_seconds * 0.20) // per_unfollow))
+            budget = min(daily_left, hourly_cap, by_time)
+            if budget <= 0:
+                return 0
+            return max(0, int(budget * share))
+
         def restore_default_actions() -> None:
             """Restore the normal like/comment/follow/story configuration."""
             instapy.set_do_follow(
@@ -1884,39 +2863,53 @@ class JobRunner:
         hashtag_deadline = phase_deadline(1.0)
 
         try:
+            # 0) Unfollow followed accounts that stopped posting. This runs
+            # before the non-follower cleanup so both rules get a share of the
+            # unfollow budget instead of the first one consuming all of it.
+            if run_unfollow_inactive and inactive_days > 0:
+                if stopped() or time_is_up():
+                    sink.add(
+                        "info",
+                        message=(
+                            "Stopping the run before the inactive-account "
+                            "check."
+                        ),
+                    )
+                else:
+                    share = (
+                        0.5
+                        if (run_unfollow and unfollow_after_days > 0)
+                        else 1.0
+                    )
+                    budget = unfollow_budget(share)
+                    if budget <= 0:
+                        sink.add(
+                            "info",
+                            message=(
+                                "Daily unfollow cap reached; skipping the "
+                                "inactive-account check."
+                            ),
+                        )
+                    else:
+                        self._unfollow_inactive(
+                            instapy,
+                            username,
+                            settings,
+                            sink,
+                            budget,
+                            should_stop=stopped,
+                        )
+                advance()
+
             # 1) Unfollow accounts that had enough time to follow back.
             if run_unfollow and unfollow_after_days > 0:
                 if stopped() or time_is_up():
                     sink.add("info", message="Stopping the run before unfollows.")
                 else:
-                    usage = _today_usage(Settings, username)
-                    allowed_unfollows = max(
-                        0, daily_caps["unfollows"] - usage["unfollows"]
+                    budget = unfollow_budget(
+                        0.5 if run_unfollow_inactive else 1.0
                     )
-                    # The hourly supervisor is the real cap. Never start more
-                    # unfollows than this run can finish, otherwise the phase
-                    # blocks stories/comments/hashtags for the whole run.
-                    hourly_cap = max(
-                        1, _setting_int(settings, "maxUnfollowsHourly", 12)
-                    )
-                    delay_min = _setting_int(settings, "actionDelayMinSec", 2)
-                    delay_max = max(
-                        delay_min,
-                        _setting_int(settings, "actionDelayMaxSec", delay_min),
-                    )
-                    per_unfollow = max(
-                        15.0, (delay_min + delay_max) / 2 + 15.0
-                    )
-                    remaining_seconds = max(
-                        0.0, max_run_minutes * 60 - (time.monotonic() - started_at)
-                    )
-                    by_time = max(
-                        0, int((remaining_seconds * 0.20) // per_unfollow)
-                    )
-                    allowed_unfollows = min(
-                        allowed_unfollows, hourly_cap, by_time
-                    )
-                    if allowed_unfollows <= 0:
+                    if budget <= 0:
                         sink.add(
                             "info",
                             message="Daily unfollow cap reached; skipping unfollows.",
@@ -1929,7 +2922,7 @@ class JobRunner:
                             "info",
                             message=(
                                 "Unfollowing up to "
-                                f"{allowed_unfollows} account(s) that did not "
+                                f"{budget} account(s) that did not "
                                 f"follow back within {unfollow_after_days} day(s)."
                             ),
                         )
@@ -1951,7 +2944,7 @@ class JobRunner:
                             )
                         try:
                             instapy.unfollow_users(
-                                amount=allowed_unfollows,
+                                amount=budget,
                                 nonFollowers=True,
                                 style="FIFO",
                                 unfollow_after=unfollow_after_days * 24 * 60 * 60,
@@ -1960,23 +2953,16 @@ class JobRunner:
                             after_pool = _followed_pool_usernames(
                                 instapy.logfolder, username
                             )
-                            unfollowed = before_pool - after_pool
-                            if unfollowed:
-                                from instapy.unfollow_util import (  # type: ignore import-not-found
-                                    follow_restriction,
-                                )
-
-                                for person in sorted(unfollowed):
-                                    follow_restriction(
-                                        "write", person, None, instapy.logger
-                                    )
-                                sink.add(
-                                    "info",
-                                    message=(
-                                        f"Unfollowed {len(unfollowed)} account(s); "
-                                        "they will not be followed again."
-                                    ),
-                                )
+                            self._restrict_unfollowed(
+                                instapy,
+                                username,
+                                before_pool - after_pool,
+                                sink,
+                                (
+                                    "that did not follow back within "
+                                    f"{unfollow_after_days} day(s)"
+                                ),
+                            )
                         except Exception as exc:  # noqa: BLE001
                             sink.add(
                                 "error",
@@ -2517,7 +3503,15 @@ class JobRunner:
                         if person and person != username
                     ]
                     random.shuffle(candidates)
-                    sample = candidates[: min(reply_followers_accounts, amount)]
+                    # Private accounts, followers with no visible grid and
+                    # posts that are too old all produce no comment. Try a
+                    # few more followers than the requested engagement count
+                    # so one unlucky sample cannot leave the phase empty.
+                    attempts = min(
+                        len(candidates),
+                        max(reply_followers_accounts * 3, amount * 3),
+                    )
+                    sample = candidates[:attempts]
                     if not sample:
                         sink.add(
                             "info",
@@ -2529,13 +3523,15 @@ class JobRunner:
                         sink.add(
                             "info",
                             message=(
-                                f"Replying to recent posts of up to "
-                                f"{len(sample)} follower(s)."
+                                f"Replying to recent posts and reels of up "
+                                f"to {min(len(sample), amount)} follower(s); "
+                                f"checking up to {len(sample)} account(s)."
                             ),
                         )
                         commented_before_phase = (
                             _as_int(getattr(instapy, "commented", 0)) or 0
                         )
+                        attempted = 0
                         instapy.set_do_follow(enabled=False)
                         instapy.set_do_comment(enabled=True, percentage=100)
                         instapy.set_do_like(enabled=False)
@@ -2560,6 +3556,7 @@ class JobRunner:
                                     or remaining_budget <= 0
                                 ):
                                     break
+                                attempted += 1
                                 try:
                                     instapy.comment_by_users(
                                         [follower],
@@ -2582,6 +3579,20 @@ class JobRunner:
                                         "failed for %s",
                                         follower,
                                     )
+                                    continue
+                                if (
+                                    _as_int(getattr(instapy, "commented", 0))
+                                    or 0
+                                ) <= commented_before_phase + used:
+                                    sink.add(
+                                        "info",
+                                        message=(
+                                            "No new reply for @"
+                                            f"{follower} (private, no recent "
+                                            "post/reel, or already replied); "
+                                            "trying another follower."
+                                        ),
+                                    )
                         finally:
                             restore_default_actions()
                             # Always restore the normal comment list so the
@@ -2598,7 +3609,8 @@ class JobRunner:
                             "info",
                             message=(
                                 f"Replied to {max(0, replied)} follower "
-                                "post(s)."
+                                f"post(s)/reel(s) after checking "
+                                f"{attempted} account(s)."
                             ),
                         )
                 advance()
@@ -2624,6 +3636,12 @@ class JobRunner:
                         )
                         stories_liked_before = (
                             _as_int(getattr(instapy, "stories_liked", 0)) or 0
+                        )
+                        stories_watched_before = (
+                            _as_int(getattr(instapy, "stories_watched", 0)) or 0
+                        )
+                        reels_watched_before = (
+                            _as_int(getattr(instapy, "reels_watched", 0)) or 0
                         )
                         sink.add(
                             "info",
@@ -2690,6 +3708,41 @@ class JobRunner:
                                     ),
                                 )
                                 break
+                        watched_accounts = (
+                            (
+                                _as_int(
+                                    getattr(instapy, "stories_watched", 0)
+                                )
+                                or 0
+                            )
+                            - stories_watched_before
+                        )
+                        watched_items = (
+                            (
+                                _as_int(
+                                    getattr(instapy, "reels_watched", 0)
+                                )
+                                or 0
+                            )
+                            - reels_watched_before
+                        )
+                        if watched_accounts or watched_items:
+                            sink.add(
+                                "info",
+                                message=(
+                                    f"Watched stories from "
+                                    f"{watched_accounts} account(s) "
+                                    f"({watched_items} item(s))."
+                                ),
+                            )
+                        else:
+                            sink.add(
+                                "info",
+                                message=(
+                                    "No active stories found for the checked "
+                                    "accounts."
+                                ),
+                            )
                 advance()
 
             # 7) Like every other recent post of followed accounts.
@@ -3341,12 +4394,14 @@ class JobRunner:
         }
 
     def _fetch_profile_info(self, instapy: Any, username: str) -> dict[str, Any]:
-        """Read the public profile fields (name, bio, avatar) from Instagram.
+        """Read the public profile fields (name, bio, avatar, counts).
 
-        The profile page embeds a schema.org JSON-LD block and Open Graph meta
-        tags. Parsing the page source (instead of running JavaScript) is more
-        reliable across Firefox versions. Any failure returns ``{}`` so reading
-        the profile can never fail a job.
+        Instagram no longer ships a stable JSON blob or meta description on
+        every profile. The page is therefore read from three independent
+        sources and the first usable value wins: schema.org JSON-LD, the
+        rendered Open Graph/meta tags and the live DOM header (counts, bio).
+
+        Any failure returns ``{}`` so reading the profile never fails a job.
         """
         browser = getattr(instapy, "browser", None)
         if browser is None:
@@ -3360,11 +4415,107 @@ class JobRunner:
 
         _note_challenge(browser)
 
+        # Give the client-rendered header a moment to appear. A fixed sleep
+        # would either slow every run down or still miss a slow page.
+        dom: dict[str, Any] = {}
+        for attempt in range(6):
+            try:
+                raw_dom = browser.execute_script(
+                    """
+                    const headers = Array.from(document.querySelectorAll('header'));
+                    const header = headers.find(function (candidate) {
+                        return candidate.querySelector(
+                            'a[href*="/followers"], a[href*="/following"]'
+                        );
+                    }) || document.querySelector('main header') || headers[0] || null;
+                    const headerText = header ? (header.innerText || '') : '';
+                    const counts = {};
+                    const anchors = header
+                        ? header.querySelectorAll('a[href]')
+                        : document.querySelectorAll('a[href]');
+                    anchors.forEach(function (anchor) {
+                        const href = anchor.getAttribute('href') || '';
+                        const label = (anchor.getAttribute('aria-label') ||
+                            anchor.textContent || '').trim();
+                        if (href.includes('/followers')) counts.followers = label;
+                        if (href.includes('/following')) counts.following = label;
+                    });
+                    let nameBlock = '';
+                    let bioBlock = '';
+                    if (header) {
+                        // The stats list is followed by the display name and
+                        // then the bio. Reading those siblings is more precise
+                        // than guessing from the whole header text.
+                        const ul = header.querySelector('ul');
+                        if (ul) {
+                            const blocks = [];
+                            let node = ul.nextElementSibling;
+                            while (node && blocks.length < 4) {
+                                const text = (node.innerText || '').trim();
+                                if (text) blocks.push(text);
+                                node = node.nextElementSibling;
+                            }
+                            nameBlock = blocks[0] || '';
+                            bioBlock = blocks.slice(1).join('\\n');
+                        }
+                        if (!nameBlock) {
+                            // Some layouts wrap name and bio together.
+                            header.querySelectorAll('div[dir="auto"], span[dir="auto"]')
+                                .forEach(function (element) {
+                                    const text = (element.innerText || '').trim();
+                                    if (text.length > nameBlock.length) {
+                                        nameBlock = text;
+                                    }
+                                });
+                        }
+                    }
+                    return JSON.stringify({
+                        headerText: headerText,
+                        nameBlock: nameBlock,
+                        bioBlock: bioBlock,
+                        counts: counts,
+                        title: document.title || ''
+                    });
+                    """
+                )
+                if isinstance(raw_dom, str):
+                    dom = json.loads(raw_dom)
+                elif isinstance(raw_dom, dict):
+                    dom = raw_dom
+                else:
+                    dom = {}
+            except Exception as exc:  # noqa: BLE001
+                if os.environ.get("GROWLY_DEBUG_PROFILE"):
+                    logger.info(
+                        "Could not read the profile DOM for @%s: %r", username, exc
+                    )
+                else:
+                    logger.debug(
+                        "Could not read the profile DOM for @%s: %s", username, exc
+                    )
+                dom = {}
+            # Wait for the client-rendered counts, which only appear once the
+            # profile header exists (the global navigation header does not
+            # carry follower links).
+            if isinstance(dom, dict) and dom.get("counts"):
+                break
+            time.sleep(1)
+
+        if not isinstance(dom, dict):
+            dom = {}
+
+        if os.environ.get("GROWLY_DEBUG_PROFILE"):
+            logger.info(
+                "Profile DOM for @%s: %r",
+                username,
+                {key: str(value)[:1500] for key, value in dom.items()},
+            )
+
         try:
             source = browser.page_source or ""
         except Exception as exc:  # noqa: BLE001
             logger.info("Could not read the profile page for @%s: %s", username, exc)
-            return {}
+            source = ""
 
         full_name: str | None = None
         bio: str | None = None
@@ -3408,35 +4559,164 @@ class JobRunner:
             if key and value:
                 metas.setdefault(key.group(1).lower(), unescape(value.group(1)))
 
+        title = metas.get("og:title") or metas.get("twitter:title") or ""
+        title = title or str(dom.get("title") or "")
+        # Only trust the page title when it names this handle. A login wall or
+        # a generic error page has a title like "Instagram" and must not be
+        # stored as the account's display name.
+        title_has_handle = f"(@{username})".lower() in title.lower()
+
         if not profile_pic:
-            profile_pic = metas.get("og:image")
+            profile_pic = metas.get("og:image") or _json_field(
+                source, "profile_pic_url"
+            )
         if not full_name:
-            title = metas.get("og:title") or metas.get("twitter:title") or ""
+            full_name = _json_field(source, "full_name")
+        if not full_name and title_has_handle:
             full_name = re.sub(r"\s*\(@[^)]+\).*$", "", title, flags=re.S)
             full_name = re.sub(r"\s*[•·].*$", "", full_name, flags=re.S).strip()
 
-        counts: dict[str, int] = {}
+        # Counts have moved around over time. Prefer the header rendered for
+        # this session (the freshest source), then the meta description, the
+        # embedded JSON state and finally the anchor labels read by the DOM
+        # probe. Instagram's meta description can lag behind the live page.
+        counts = _extract_profile_counts(str(dom.get("headerText") or ""))
         description = metas.get("og:description") or metas.get("description") or ""
-        if description:
-            try:
-                from instapy.util import format_number  # type: ignore import-not-found
+        for key, value in _extract_profile_counts(description).items():
+            counts.setdefault(key, value)
+        for key, field in (
+            ("followers", "follower_count"),
+            ("following", "following_count"),
+            ("posts", "media_count"),
+        ):
+            if key in counts:
+                continue
+            value = _json_int(source, field)
+            if value is not None:
+                counts[key] = value
 
-                for label, key in (
-                    ("Followers", "followers"),
-                    ("Following", "following"),
-                    ("Posts", "posts"),
-                ):
-                    match = re.search(
-                        r"([\d.,]+[kmb]?)\s+" + label, description, re.I
-                    )
-                    if match is None:
-                        continue
-                    try:
-                        counts[key] = int(format_number(match.group(1).lower()))
-                    except (TypeError, ValueError):
-                        continue
-            except Exception:  # noqa: BLE001
-                pass
+        dom_counts = dom.get("counts")
+        if isinstance(dom_counts, dict):
+            for key in ("followers", "following"):
+                if key in counts:
+                    continue
+                raw_count = dom_counts.get(key)
+                parsed = _extract_profile_counts(str(raw_count or ""))
+                if key in parsed:
+                    counts[key] = parsed[key]
+        if "posts" not in counts:
+            counts.update(
+                {
+                    key: value
+                    for key, value in _extract_profile_counts(
+                        str(dom.get("headerText") or "")
+                    ).items()
+                    if key not in counts
+                }
+            )
+
+        # A profile always exposes its (possibly zero) counts. No counts and a
+        # title that does not name this handle means Instagram served a login
+        # wall or an error page; keep the previously stored fields.
+        if not counts and not title_has_handle:
+            logger.info(
+                "Profile page for @%s did not render (login wall, challenge or "
+                "removed account); keeping stored profile fields.",
+                username,
+            )
+            return {}
+
+        # JSON-LD "description" is sometimes just the count line rather than
+        # the bio; ignore it before the DOM fallback so a real bio can fill in.
+        if bio and len(bio) < 60 and len(_extract_profile_counts(bio)) >= 2:
+            bio = None
+
+        # Bio fallback: the profile header lists the display name and then the
+        # bio. Prefer those dedicated containers; use the whole header text
+        # only when the layout does not expose them separately.
+        def _block_lines(value: Any) -> list[str]:
+            return [
+                line.strip()
+                for line in str(value or "").splitlines()
+                if line.strip()
+            ]
+
+        if not full_name:
+            for line in _block_lines(dom.get("nameBlock")):
+                candidate = line.lstrip("@").strip()
+                if not candidate or candidate.lower() == username.lower():
+                    continue
+                if _extract_profile_counts(candidate):
+                    continue
+                full_name = candidate
+                break
+
+        bio_lines: list[str] = []
+        if not bio:
+            # The name and bio live in adjacent header containers, but their
+            # exact markup changes often (and sometimes both are in one
+            # wrapper). Collect every candidate and de-duplicate instead of
+            # trusting a single container.
+            raw_lines: list[str] = []
+            for value in (
+                dom.get("bioBlock"),
+                dom.get("nameBlock"),
+                dom.get("headerText"),
+            ):
+                raw_lines.extend(_block_lines(value))
+
+            seen: set[str] = set()
+            for line in raw_lines:
+                text = line.strip()
+                key = text.lower()
+                if not text or key in seen:
+                    continue
+                seen.add(key)
+                if text.lstrip("@").lower() == username.lower():
+                    continue
+                if full_name and key == full_name.lower():
+                    continue
+                if key in {
+                    "follow",
+                    "following",
+                    "followers",
+                    "follow back",
+                    "message",
+                    "edit profile",
+                    "unfollow",
+                    "posts",
+                    "see translation",
+                    "link",
+                    "link icon",
+                    "note...",
+                    "view archive",
+                    "new",
+                    "add",
+                    "insights",
+                    "professional dashboard",
+                    "share profile",
+                    "settings",
+                    "...",
+                }:
+                    continue
+                if re.fullmatch(r"[\d۰-۹٠-٩.,٬٫]+", text):
+                    continue
+                if _extract_profile_counts(text) and len(text) < 40:
+                    continue
+                if key.startswith("followed by"):
+                    break
+                if re.match(r"^(https?://|t\.me/|www\.)", key):
+                    continue
+                bio_lines.append(text)
+        if bio_lines:
+            bio = "\n".join(bio_lines)
+
+        # Last resort: some sessions embed the profile in a JSON blob even
+        # when the rendered header is unavailable.
+        if not bio:
+            bio = _json_field(source, "biography")
+        if not profile_pic:
+            profile_pic = _json_field(source, "profile_pic_url_hd")
 
         info: dict[str, Any] = {
             "profileFetched": True,
@@ -3445,12 +4725,26 @@ class JobRunner:
             "profilePicUrl": _clean_text(profile_pic, 2000),
         }
         info.update(counts)
-        logger.debug(
-            "Profile info for @%s: name=%r bio=%r pic=%s counts=%s",
+        if not any(
+            (
+                info["fullName"],
+                info["bio"],
+                info["profilePicUrl"],
+                counts,
+            )
+        ):
+            # The page did not render a profile at all (login wall, challenge
+            # or a removed account): leave the stored values untouched.
+            return {}
+        logger.info(
+            "Read profile for @%s: name=%r bio=%s pic=%s followers=%s "
+            "following=%s posts=%s",
             username,
             info["fullName"],
-            (info["bio"] or "")[:40],
+            bool(info["bio"]),
             bool(info["profilePicUrl"]),
-            counts,
+            counts.get("followers"),
+            counts.get("following"),
+            counts.get("posts"),
         )
         return info

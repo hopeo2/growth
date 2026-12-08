@@ -8,6 +8,7 @@ import { useEffect } from "react";
 
 import { type SeriesDef, TrendChart } from "@/components/charts";
 import { InlineLoader } from "@/components/loading";
+import { RunJobButton } from "@/components/run-job-button";
 import {
 	Alert,
 	Badge,
@@ -468,7 +469,9 @@ function DashboardPage() {
 													noWrap
 													sx={{ fontWeight: 700 }}
 												>
-													{account.fullName ?? `@${account.username}`}
+													{account.fullName ?? (
+														<span dir="ltr">@{account.username}</span>
+													)}
 												</Typography>
 												<Typography
 													variant="caption"
@@ -573,6 +576,45 @@ function DashboardPage() {
 														en: "No growth run yet",
 													})}
 										</Typography>
+										<Stack
+											direction="row"
+											spacing={1}
+											sx={{
+												mt: 0.5,
+												alignItems: "center",
+												justifyContent: "space-between",
+												flexWrap: "wrap",
+												gap: 0.5,
+											}}
+										>
+											<Typography variant="caption" color="text.secondary">
+												{account.profileSyncedAt
+													? t(
+															{
+																fa: "آخرین همگام‌سازی پیج: {when}",
+																en: "Page synced: {when}",
+															},
+															{
+																when: relativeTime(
+																	account.profileSyncedAt,
+																	lang,
+																	now,
+																),
+															},
+														)
+													: t({
+															fa: "اطلاعات پیج هنوز از اینستاگرام خوانده نشده",
+															en: "Page information has not been read from Instagram yet",
+														})}
+											</Typography>
+											<RunJobButton
+												accountId={account.id}
+												type="account_sync"
+												variant="ghost"
+												size="sm"
+												label={t({ fa: "همگام‌سازی", en: "Sync" })}
+											/>
+										</Stack>
 									</Box>
 								</Stack>
 							))}

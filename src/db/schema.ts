@@ -340,7 +340,15 @@ export const growthSettings = pgTable(
 			.notNull()
 			.default(10),
 		includeTopPosts: boolean("include_top_posts").notNull().default(false),
-		unfollowAfterDays: integer("unfollow_after_days").notNull().default(7),
+		unfollowAfterDays: integer("unfollow_after_days").notNull().default(3),
+		/** Also unfollow accounts that have stopped posting. */
+		inactiveUnfollowEnabled: boolean("inactive_unfollow_enabled")
+			.notNull()
+			.default(false),
+		/** An account is inactive when its newest post is older than this. */
+		inactiveDays: integer("inactive_days").notNull().default(90),
+		/** How many followed accounts to inspect for inactivity per run. */
+		inactiveScanLimit: integer("inactive_scan_limit").notNull().default(40),
 		replyPercentage: integer("reply_percentage").notNull().default(50),
 		likeCommentsAccounts: integer("like_comments_accounts")
 			.notNull()

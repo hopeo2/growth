@@ -4,6 +4,7 @@ import type { JsonObject } from "@/db";
 import { getDb, instagramAccounts } from "@/db";
 import { safeEqual } from "@/lib/crypto.server";
 import { serverEnv } from "@/lib/env.server";
+import * as browserView from "@/server/browser-view.server";
 import * as jobsService from "@/server/jobs.server";
 import * as logsService from "@/server/logs.server";
 import * as statsService from "@/server/stats.server";
@@ -147,6 +148,11 @@ export const Route = createFileRoute("/api/worker/$action")({
 					}
 
 					case "claim": {
+						// Recover jobs left behind by a dead worker before
+						// claiming new work. The `schedule` action existed for
+						// this but the Python client never called it, so a
+						// crashed run stayed "running" forever.
+						await jobsService.requeueStaleJobs();
 						await jobsService.ensureScheduledJobs();
 						const job = await jobsService.claimNextJob(workerName);
 						if (!job) return Response.json({ job: null });
@@ -233,6 +239,44 @@ export const Route = createFileRoute("/api/worker/$action")({
 						const job = await jobsService.getJobById(jobId);
 						if (!job) return badRequest("Unknown job");
 						await jobsService.clearJobVerification(jobId);
+						browserView.closeBrowserView(jobId);
+						return Response.json({ ok: true });
+					}
+
+					// The worker posts a screenshot of the Firefox viewport it
+					// is showing for a human check. The account page renders it
+					// and sends clicks/keystrokes back through the next action.
+					case "browser-frame": {
+						const jobId = typeof body.jobId === "string" ? body.jobId : "";
+						if (!jobId) return badRequest("jobId is required");
+						const image = asScreenshot(body.image);
+						if (!image) return badRequest("image is required");
+						const width = asNumber(body.width) ?? 0;
+						const height = asNumber(body.height) ?? 0;
+						if (width <= 0 || height <= 0) {
+							return badRequest("width and height are required");
+						}
+						browserView.setBrowserFrame(jobId, {
+							image,
+							width,
+							height,
+							pageUrl: asText(body.pageUrl, 1000),
+						});
+						return Response.json({ ok: true });
+					}
+
+					case "browser-input": {
+						const jobId = typeof body.jobId === "string" ? body.jobId : "";
+						if (!jobId) return badRequest("jobId is required");
+						return Response.json({
+							events: browserView.takeBrowserInput(jobId),
+						});
+					}
+
+					case "browser-view-close": {
+						const jobId = typeof body.jobId === "string" ? body.jobId : "";
+						if (!jobId) return badRequest("jobId is required");
+						browserView.closeBrowserView(jobId);
 						return Response.json({ ok: true });
 					}
 
@@ -242,6 +286,7 @@ export const Route = createFileRoute("/api/worker/$action")({
 						await jobsService.updateJobProgress(
 							jobId,
 							asNumber(body.progress) ?? 0,
+							workerName,
 						);
 						return Response.json({ ok: true });
 					}
@@ -252,7 +297,22 @@ export const Route = createFileRoute("/api/worker/$action")({
 						const jobId = typeof body.jobId === "string" ? body.jobId : "";
 						if (!jobId) return badRequest("jobId is required");
 						const job = await jobsService.getJobById(jobId);
-						if (!job) return badRequest("Unknown job");
+						// If the row disappeared (the account was deleted) or was
+						// pruned, the safe answer for a running worker is "stop".
+						// Returning 400 here made the worker keep acting because
+						// it had no way to distinguish a missing job from a
+						// transient API error.
+						if (!job) {
+							return Response.json({ status: "canceled", missing: true });
+						}
+						// The worker polls status every 3s while a run is
+						// executing, so use it as the busy heartbeat. Without
+						// this a long run looked dead after 30 minutes and
+						// could be requeued while it was still acting.
+						await workersService.registerHeartbeat(
+							{ name: workerName },
+							{ status: "busy", currentJobId: jobId },
+						);
 						return Response.json({ status: job.status });
 					}
 
@@ -262,7 +322,12 @@ export const Route = createFileRoute("/api/worker/$action")({
 						const job = await jobsService.getJobById(jobId);
 						if (!job) return badRequest("Unknown job");
 
-						const rawEvents = Array.isArray(body.events) ? body.events : [];
+						// Keep the newest events when a (misbehaving) client
+						// sends more than we accept; dropping the tail would
+						// hide the actions that just happened.
+						const rawEvents = Array.isArray(body.events)
+							? body.events.slice(-500)
+							: [];
 						const events = rawEvents
 							.map((entry) => {
 								const item = (entry ?? {}) as Record<string, unknown>;
@@ -299,20 +364,24 @@ export const Route = createFileRoute("/api/worker/$action")({
 						if (!job) return badRequest("Unknown job");
 
 						const rawReport = (body.report ?? {}) as Record<string, unknown>;
-						await statsService.applyJobSuccess(job, {
-							stats: sanitizeStats(rawReport.stats),
-							followers: asNumber(rawReport.followers),
-							following: asNumber(rawReport.following),
-							posts: asNumber(rawReport.posts),
-							profileFetched: rawReport.profileFetched === true,
-							fullName: asText(rawReport.fullName, 200),
-							bio: asText(rawReport.bio, 2000),
-							profilePicUrl: asText(rawReport.profilePicUrl, 2000),
-							result:
-								rawReport.result && typeof rawReport.result === "object"
-									? (rawReport.result as JsonObject)
-									: {},
-						});
+						await statsService.applyJobSuccess(
+							job,
+							{
+								stats: sanitizeStats(rawReport.stats),
+								followers: asNumber(rawReport.followers),
+								following: asNumber(rawReport.following),
+								posts: asNumber(rawReport.posts),
+								profileFetched: rawReport.profileFetched === true,
+								fullName: asText(rawReport.fullName, 200),
+								bio: asText(rawReport.bio, 2000),
+								profilePicUrl: asText(rawReport.profilePicUrl, 2000),
+								result:
+									rawReport.result && typeof rawReport.result === "object"
+										? (rawReport.result as JsonObject)
+										: {},
+							},
+							workerName,
+						);
 						await workersService.registerHeartbeat(
 							{ name: workerName },
 							{ status: "idle", currentJobId: null },
@@ -330,7 +399,11 @@ export const Route = createFileRoute("/api/worker/$action")({
 							typeof body.error === "string" && body.error
 								? body.error
 								: "Worker reported an unknown error";
-						const outcome = await statsService.applyJobFailure(job, message);
+						const outcome = await statsService.applyJobFailure(
+							job,
+							message,
+							workerName,
+						);
 						await workersService.registerHeartbeat(
 							{ name: workerName },
 							{ status: "idle", currentJobId: null },

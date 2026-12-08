@@ -119,6 +119,9 @@ export const growthSettingsSchema = z.object({
 	candidatesPerHashtag: z.number().int().min(1).max(50),
 	includeTopPosts: z.boolean(),
 	unfollowAfterDays: z.number().int().min(0).max(365),
+	inactiveUnfollowEnabled: z.boolean(),
+	inactiveDays: z.number().int().min(1).max(3650),
+	inactiveScanLimit: z.number().int().min(1).max(500),
 	replyPercentage: z.number().int().min(0).max(100),
 	likeCommentsAccounts: z.number().int().min(0).max(10),
 	likeCommentsPosts: z.number().int().min(0).max(3),
@@ -202,6 +205,47 @@ export const enqueueJobSchema = z.object({
 });
 
 export const jobIdSchema = z.object({ jobId: z.string().uuid() });
+
+/**
+ * Input the account owner sends to the worker's live browser window while a
+ * human check is open. Coordinates are normalised to the viewport (0..1) so
+ * the client does not need to know the worker's screen size.
+ */
+export const browserInputSchema = z.object({
+	jobId: z.string().uuid(),
+	events: z
+		.array(
+			z.discriminatedUnion("type", [
+				z.object({
+					type: z.literal("click"),
+					x: z.number().min(0).max(1),
+					y: z.number().min(0).max(1),
+				}),
+				z.object({
+					type: z.literal("text"),
+					text: z.string().min(1).max(200),
+				}),
+				z.object({
+					type: z.literal("key"),
+					key: z.enum([
+						"Enter",
+						"Tab",
+						"Backspace",
+						"Escape",
+						"ArrowUp",
+						"ArrowDown",
+						"ArrowLeft",
+						"ArrowRight",
+					]),
+				}),
+				z.object({
+					type: z.literal("scroll"),
+					dy: z.number().min(-2000).max(2000),
+				}),
+			]),
+		)
+		.max(20),
+});
 
 export const submitVerificationCodeSchema = z.object({
 	accountId: z.string().uuid(),

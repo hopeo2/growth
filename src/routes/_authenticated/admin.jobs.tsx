@@ -176,7 +176,13 @@ function AdminJobsPage() {
 									<Button
 										size="sm"
 										variant="outline"
-										disabled={pending}
+										// Retrying a live job would let its old
+										// worker keep acting while another one
+										// claims the same account.
+										disabled={
+											pending ||
+											!["failed", "canceled", "succeeded"].includes(job.status)
+										}
 										onClick={() =>
 											run(() =>
 												forceAction({
@@ -190,7 +196,15 @@ function AdminJobsPage() {
 									<Button
 										size="sm"
 										variant="ghost"
-										disabled={pending}
+										disabled={
+											pending ||
+											![
+												"queued",
+												"running",
+												"awaiting_code",
+												"security_check",
+											].includes(job.status)
+										}
 										onClick={() =>
 											run(() =>
 												forceAction({

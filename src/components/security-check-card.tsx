@@ -8,8 +8,8 @@ import { useEffect, useState } from "react";
 import { Alert, Button, Card, CardBody, CardHeader } from "@/components/ui";
 import {
 	cancelJobFn,
-	enqueueJobFn,
 	getJobChallengeFn,
+	retryVerificationFn,
 } from "@/functions/jobs.functions";
 import { useI18n } from "@/lib/i18n-react";
 import { useMutationAction } from "@/lib/use-mutation";
@@ -24,9 +24,10 @@ interface Challenge {
 /**
  * Instagram sometimes answers a login with a check a headless worker cannot
  * solve, such as “Confirm you're human” or a reCAPTCHA. The worker parks the
- * job and sends a screenshot of the page; this card explains exactly what the
- * user has to do, then lets them retry with one click after they finish it in
- * their own browser.
+ * job and sends a screenshot of the page; this card explains what the user has
+ * to do, then starts a visible login check whose live browser view is rendered
+ * on the account page. The user completes the check there, in the worker's
+ * real session, and the worker continues on its own.
  */
 export function SecurityCheckCard({
 	accountId,
@@ -40,7 +41,7 @@ export function SecurityCheckCard({
 	message: string | null;
 }) {
 	const cancelJob = useServerFn(cancelJobFn);
-	const enqueueJob = useServerFn(enqueueJobFn);
+	const retryVerification = useServerFn(retryVerificationFn);
 	const getChallenge = useServerFn(getJobChallengeFn);
 	const { pending, error, run } = useMutationAction();
 	const { t } = useI18n();
@@ -111,39 +112,33 @@ export function SecurityCheckCard({
 	const steps = [
 		t(
 			{
-				fa: "دکمه «تلاش دوباره تأیید» را بزنید. اگر پنجره فایرفاکس روی دستگاه ورکر باز شد، {check} را همان‌جا کامل کنید؛ ورکر خودکار ادامه می‌دهد.",
-				en: "Press “Retry verification”. If a Firefox window opens on the worker machine, complete {check} there; the worker continues automatically.",
+				fa: "دکمه «تلاش دوباره تأیید» را بزنید. نمای زنده مرورگر ورکر همان بالای همین صفحه باز می‌شود؛ {check} را روی همان تصویر کامل کنید.",
+				en: "Press “Retry verification”. A live view of the worker's browser opens on this page; complete {check} directly in that image.",
 			},
 			{ check: checkLabel },
 		),
-		t(
-			{
-				fa: "اگر پنجره‌ای باز نشد، اینستاگرام را در یک پنجره ناشناس باز کنید و به @{username} وارد شوید.",
-				en: "If no window opens, open Instagram in a private window and sign in as @{username}.",
-			},
-			{ username },
-		),
-		t(
-			{
-				fa: "{check} را کامل کنید، سپس به این صفحه برگردید و دوباره «تلاش دوباره تأیید» را بزنید.",
-				en: "Complete {check}, then come back here and press “Retry verification” again.",
-			},
-			{ check: checkLabel },
-		),
+		t({
+			fa: "بررسی را در مرورگر خودتان انجام ندهید؛ نشست اینستاگرام باید در مرورگر ورکر ساخته شود.",
+			en: "Do not complete the check in your own browser; the Instagram session has to be created in the worker's browser.",
+		}),
+		t({
+			fa: "اگر نمای زنده باز نشد، دستگاه ورکر را بررسی کنید یا با پشتیبانی تماس بگیرید.",
+			en: "If the live view does not appear, check the worker machine or contact support.",
+		}),
 	];
 
 	async function retry() {
 		await run(async () => {
-			await cancelJob({ data: { jobId } });
-			await enqueueJob({ data: { accountId, type: "login_check" } });
+			// Keep parked growth runs. A successful login check requeues runs
+			// that were parked at the login step, so the user does not have to
+			// start the growth run again after solving the check.
+			await retryVerification({ data: { accountId } });
 		});
 	}
 
-	// Never open the worker's challenge URL: it is tied to the worker's
-	// session. In a browser signed in to another Instagram account, that URL
-	// can show the check for the wrong account. Send the user to the login
-	// page and let them sign in as the account that needs verification.
-	const instagramUrl = "https://www.instagram.com/accounts/login/";
+	// The challenge URL belongs to the worker's session, so it must never be
+	// opened in the dashboard user's own browser. There is nothing for them to
+	// do there; the live view talks to the worker's real browser instead.
 
 	return (
 		<Card>
@@ -161,8 +156,8 @@ export function SecurityCheckCard({
 					<Alert tone="info">
 						{t(
 							{
-								fa: "این بررسی متعلق به @{username} است. «تلاش دوباره تأیید» را بزنید؛ اگر پنجره فایرفاکس روی دستگاه ورکر باز شد، بررسی را همان‌جا کامل کنید تا ورکر خودکار ادامه دهد. در غیر این صورت اینستاگرام را در یک پنجره ناشناس باز کنید و به @{username} وارد شوید تا تأیید برای حساب دیگری انجام نشود.",
-								en: "This check belongs to @{username}. Press “Retry verification”. If a Firefox window opens on the worker machine, complete the check there and the worker will continue automatically. Otherwise open Instagram in a private window and sign in as @{username}, so you don't complete the check for another account.",
+								fa: "این بررسی متعلق به @{username} است. «تلاش دوباره تأیید» را بزنید و بررسی را روی نمای زنده مرورگر ورکر کامل کنید. انجام آن در مرورگر خودتان نشست ورکر را نمی‌سازد.",
+								en: "This check belongs to @{username}. Press “Retry verification” and complete the check in the live view of the worker's browser. Completing it in your own browser does not create the worker's session.",
 							},
 							{ username },
 						)}
@@ -249,17 +244,6 @@ export function SecurityCheckCard({
 						</Button>
 						<Button
 							variant="outline"
-							onClick={() =>
-								window.open(instagramUrl, "_blank", "noopener,noreferrer")
-							}
-						>
-							{t({
-								fa: "باز کردن ورود اینستاگرام",
-								en: "Open Instagram login",
-							})}
-						</Button>
-						<Button
-							variant="outline"
 							loading={pending}
 							onClick={() => run(() => cancelJob({ data: { jobId } }))}
 						>
@@ -268,13 +252,10 @@ export function SecurityCheckCard({
 					</Stack>
 
 					<Typography variant="caption" color="text.secondary">
-						{t(
-							{
-								fa: "تلاش دوباره یک بررسی ورود تازه اجرا می‌کند. اگر پنجره‌ای روی دستگاه ورکر باز شود، بررسی را همان‌جا کامل کنید؛ وگرنه ابتدا با پنجره ناشناس به @{username} وارد شوید و سپس دوباره تلاش کنید.",
-								en: "Retry runs a fresh login check. If a window opens on the worker machine, complete the check there; otherwise sign in as @{username} in a private window first, then retry.",
-							},
-							{ username },
-						)}
+						{t({
+							fa: "تلاش دوباره یک بررسی ورود تازه اجرا می‌کند و نمای زنده مرورگر ورکر بالای همین صفحه باز می‌شود. بررسی را همان‌جا کامل کنید؛ ورکر خودکار نشست را تأیید می‌کند و کار را ادامه می‌دهد.",
+							en: "Retry runs a fresh login check and opens the live view of the worker's browser above. Complete the check there; the worker verifies the session and continues the job automatically.",
+						})}
 					</Typography>
 				</Stack>
 			</CardBody>

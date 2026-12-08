@@ -103,6 +103,61 @@ def _get_web_profile_info(session, headers, username, logger):
         return None
 
 
+def get_profile_activity(
+    browser, usernames, logger, pause_range=(1, 2), should_stop=None
+):
+    """Return the newest post timestamp for each username.
+
+    ``username -> {"posts": int | None, "last_post_at": int | None,
+    "is_private": bool}``. A missing entry means Instagram did not return
+    usable data, so the caller must treat the account as unknown instead of
+    assuming it is inactive.
+    """
+    session, csrftoken = _build_api_session(browser)
+    headers = _api_headers(csrftoken)
+    activity = {}
+
+    for username in usernames:
+        if should_stop is not None and should_stop():
+            break
+
+        info = _get_web_profile_info(session, headers, username, logger)
+        if not info:
+            activity[username] = None
+            continue
+
+        media = info.get("edge_owner_to_timeline_media") or {}
+        edges = media.get("edges") or []
+        newest = 0
+        for edge in edges:
+            node = edge.get("node") or {}
+            timestamp = node.get("taken_at_timestamp") or node.get("taken_at") or 0
+            try:
+                timestamp = int(timestamp)
+            except (TypeError, ValueError):
+                timestamp = 0
+            if timestamp > newest:
+                newest = timestamp
+
+        posts = info.get("media_count")
+        if posts is None:
+            posts = media.get("count")
+        try:
+            posts = int(posts)
+        except (TypeError, ValueError):
+            posts = None
+
+        activity[username] = {
+            "posts": posts,
+            "last_post_at": newest or None,
+            "is_private": bool(info.get("is_private")),
+        }
+
+        sleep(random.randint(*pause_range))
+
+    return activity
+
+
 def _user_id_from_cookie(browser):
     """Read the logged-in user id directly from the browser cookies."""
     try:

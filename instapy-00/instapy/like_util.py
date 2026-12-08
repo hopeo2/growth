@@ -77,6 +77,23 @@ def _find_elements_fast(browser, by, value):
             pass
 
 
+def _find_profile_article(browser, attempts=3):
+    """Return the profile grid's ``<article>``, or ``None`` when absent.
+
+    A private profile, a profile without posts and an account Instagram
+    deleted all render without a grid. ``find_element`` used to raise
+    ``NoSuchElementException`` there, which InstaPy reported as a hard error
+    for every phase that touched that user (inflating the run's error count).
+    """
+    for index in range(max(1, attempts)):
+        articles = _find_elements_fast(browser, By.TAG_NAME, "article")
+        if articles:
+            return articles[0]
+        if index < attempts - 1:
+            sleep(0.8)
+    return None
+
+
 def _enclosing_clickable(browser, element):
     """Return the button/``role=button`` that wraps an icon, or the icon."""
     try:
@@ -572,10 +589,13 @@ def get_links_for_username(
 
     is_private = is_private_profile(browser, logger, following_status == "Following")
 
-    if (
-        is_private is None
-        or (is_private is True and following_status not in ["Following", True])
-        or (following_status == "Blocked")
+    # ``is_private`` is ``None`` when the modern profile page does not expose
+    # the JSON blob InstaPy used to read. Treating that as private skipped
+    # every follower whose profile could not be parsed, so replies never
+    # happened. Only a confirmed private account we do not follow is blocked;
+    # an unknown profile is attempted and its empty grid ends the attempt.
+    if (is_private is True and following_status not in ["Following", True]) or (
+        following_status == "Blocked"
     ):
         logger.info(
             "This user is private and we are not following. '{}':'{}'".format(
@@ -586,7 +606,14 @@ def get_links_for_username(
 
     # Get links
     links = []
-    main_elem = browser.find_element(By.TAG_NAME, "article")
+    main_elem = _find_profile_article(browser)
+    if main_elem is None:
+        logger.info(
+            "No post grid found on '{}'s profile; skipping (private, empty "
+            "or unavailable profile).".format(person)
+        )
+        return False
+
     posts_count = get_number_of_posts(browser)
     attempt = 0
 
@@ -606,7 +633,13 @@ def get_links_for_username(
 
         # using `extend`  or `+=` results reference stay alive which affects
         # previous assignment (can use `copy()` for it)
-        main_elem = browser.find_element(By.TAG_NAME, "article")
+        main_elem = _find_profile_article(browser, attempts=1)
+        if main_elem is None:
+            logger.info(
+                "The post grid of '{}' disappeared while scrolling; stopping "
+                "at {} link(s).".format(person, len(links))
+            )
+            break
         links = links + get_links(browser, person, logger, media, main_elem)
         links = sorted(set(links), key=links.index)
 
@@ -1179,7 +1212,9 @@ def get_links(browser, page, logger, media, element):
         # Firefox/Instagram layouts.
         posts = browser.execute_script(
             """
-            return Array.from(document.querySelectorAll('a[href^="/p/"]'))
+            return Array.from(document.querySelectorAll(
+                    'a[href^="/p/"], a[href^="/reel/"], a[href^="/tv/"]'
+                ))
                 .map(function (anchor) {
                     const labels = Array.from(
                         anchor.querySelectorAll('svg[aria-label]')
@@ -1203,11 +1238,19 @@ def get_links(browser, page, logger, media, element):
             post_href = post.get("href")
             labels = post.get("labels") or []
 
-            if "Reel" in labels or "Clip" in labels:
+            # Reels live under /reel/ instead of /p/ and the grid anchor
+            # sometimes has no aria-label, so fall back to the URL.
+            if (
+                "Reel" in labels
+                or "Clip" in labels
+                or "/reel/" in (post_href or "")
+            ):
                 post_category = MEDIA_CLIP
+            elif "IGTV" in labels or "/tv/" in (post_href or ""):
+                post_category = MEDIA_IGTV
             elif "Carousel" in labels:
                 post_category = MEDIA_CAROUSEL
-            elif "Video" in labels or "IGTV" in labels or post.get("has_video"):
+            elif "Video" in labels or post.get("has_video"):
                 post_category = MEDIA_VIDEO
             else:
                 post_category = MEDIA_PHOTO

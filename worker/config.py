@@ -51,6 +51,8 @@ class Config:
     verify_visible: bool
     verify_timeout_seconds: float
     verify_poll_seconds: float
+    remote_view: bool
+    remote_frame_seconds: float
     version: str
     default_proxy: str | None
     code_timeout_seconds: float
@@ -94,6 +96,14 @@ def load_config() -> Config:
             os.getenv("WORKER_VERIFY_TIMEOUT_SECONDS", "600")
         ),
         verify_poll_seconds=float(os.getenv("WORKER_VERIFY_POLL_SECONDS", "3")),
+        # Stream the visible Firefox viewport to the account page so a remote
+        # user can complete the check without Selenium or VNC. Input is
+        # applied with xdotool when available, otherwise through Selenium.
+        remote_view=os.getenv("WORKER_REMOTE_VIEW", "true").lower()
+        in {"1", "true", "yes", "on"},
+        remote_frame_seconds=float(
+            os.getenv("WORKER_REMOTE_FRAME_SECONDS", "0.7")
+        ),
         version="0.1.0",
         default_proxy=(os.getenv("WORKER_DEFAULT_PROXY") or "").strip() or None,
         code_timeout_seconds=float(

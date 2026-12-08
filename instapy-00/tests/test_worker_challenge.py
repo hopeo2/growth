@@ -320,6 +320,74 @@ def test_visible_verification_resumes_after_the_user_finishes(monkeypatch):
     assert runner._api.verification_calls[-1] == ("cleared", "job-1")
 
 
+def test_visible_verification_reuses_the_session_after_the_check(monkeypatch):
+    """A solved CAPTCHA leaves the browser signed in; do not log in again."""
+    monkeypatch.setattr(runner_module.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(
+        runner_module,
+        "_session_is_authorized",
+        lambda _instapy, _username: True,
+    )
+    monkeypatch.setattr(
+        runner_module,
+        "_save_session_cookies",
+        lambda _instapy, _username: None,
+    )
+    runner = _visible_runner()
+
+    class _NoReloginInstaPy(_VisibleInstaPy):
+        def login(self):
+            raise AssertionError("login() must not run when the session exists")
+
+    instapy = _NoReloginInstaPy()
+    result = runner._wait_for_visible_verification(
+        instapy,
+        "job-1",
+        "chekke_00",
+        "suspended",
+        _Sink(),
+        lambda _percent: None,
+        SimpleNamespace(is_set=lambda: False),
+        _VisibleLoginUtil(),
+        _VisibleChallengeUtil([None]),
+    )
+
+    assert result is None
+    assert instapy.aborting is False
+    assert runner._api.verification_calls[0][0] == "pending"
+    assert runner._api.verification_calls[-1] == ("cleared", "job-1")
+
+
+def test_visible_verification_reports_a_rejected_login(monkeypatch):
+    """A real credential failure must not loop until the timeout."""
+    monkeypatch.setattr(runner_module.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(
+        runner_module, "_session_is_authorized", lambda *_args: False
+    )
+    runner = _visible_runner()
+
+    class _RejectedLogin(_VisibleInstaPy):
+        def login(self):
+            self.login_calls += 1
+            self.aborting = True
+
+    instapy = _RejectedLogin()
+    result = runner._wait_for_visible_verification(
+        instapy,
+        "job-1",
+        "chekke_00",
+        "suspended",
+        _Sink(),
+        lambda _percent: None,
+        SimpleNamespace(is_set=lambda: False),
+        _VisibleLoginUtil(),
+        _VisibleChallengeUtil([None]),
+    )
+
+    assert result == "login"
+    assert instapy.login_calls == 1
+
+
 def test_visible_verification_times_out_and_returns_the_reason(monkeypatch):
     monkeypatch.setattr(runner_module.time, "sleep", lambda _seconds: None)
     times = iter([0.0, 0.0, 2.0, 2.0])

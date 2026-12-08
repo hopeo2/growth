@@ -8,7 +8,11 @@ import {
 	jobs,
 } from "@/db";
 import { encryptSecret } from "@/lib/crypto.server";
-import { enqueueJob, expireStaleCodeJobs } from "./jobs.server";
+import {
+	cancelActiveJobsForAccount,
+	enqueueJob,
+	expireStaleCodeJobs,
+} from "./jobs.server";
 import { getServiceSettings } from "./service.server";
 
 /** Columns that are safe to send to the browser (never `credentials`). */
@@ -49,6 +53,8 @@ export interface AccountSummary {
 	createdAt: Date;
 	updatedAt: Date;
 	growthEnabled: boolean;
+	/** Account zone used to group daily stats (from growth settings). */
+	timezone: string;
 }
 
 export async function listAccounts(userId: string): Promise<AccountSummary[]> {
@@ -90,6 +96,7 @@ async function loadAccountSummaries(
 			.select({
 				accountId: growthSettings.accountId,
 				enabled: growthSettings.enabled,
+				timezone: growthSettings.timezone,
 			})
 			.from(growthSettings)
 			.where(inArray(growthSettings.accountId, accountIds)),
@@ -123,6 +130,9 @@ async function loadAccountSummaries(
 	const enabledMap = new Map(
 		settingsRows.map((row) => [row.accountId, row.enabled]),
 	);
+	const timezoneMap = new Map(
+		settingsRows.map((row) => [row.accountId, row.timezone]),
+	);
 	const lastLoginMap = new Map(loginRows.map((row) => [row.accountId, row.at]));
 	const lastRunMap = new Map(runRows.map((row) => [row.accountId, row.at]));
 
@@ -142,6 +152,7 @@ async function loadAccountSummaries(
 		growthEnabled:
 			(account.status === "paused" ? false : enabledMap.get(account.id)) ??
 			false,
+		timezone: timezoneMap.get(account.id) ?? "UTC",
 	}));
 }
 
@@ -165,48 +176,57 @@ export async function createAccount(
 ): Promise<{ id: string }> {
 	const db = getDb();
 	const service = await getServiceSettings();
+	const credentials = encryptSecret(input.password);
 
-	const existing = await db
-		.select({ id: instagramAccounts.id })
-		.from(instagramAccounts)
-		.where(eq(instagramAccounts.userId, userId));
+	const account = await db.transaction(async (tx) => {
+		// Serialize account creation per user so two concurrent requests cannot
+		// both pass the limit check and exceed `max_accounts_per_user`.
+		await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${userId}))`);
 
-	if (
-		service.maxAccountsPerUser > 0 &&
-		existing.length >= service.maxAccountsPerUser
-	) {
-		throw new Error(
-			`Account limit reached (${service.maxAccountsPerUser} per user)`,
-		);
-	}
+		const existing = await tx
+			.select({ id: instagramAccounts.id })
+			.from(instagramAccounts)
+			.where(eq(instagramAccounts.userId, userId));
 
-	const inserted = await db
-		.insert(instagramAccounts)
-		.values({
-			userId,
-			username: input.username,
-			credentials: encryptSecret(input.password),
-			proxyUrl: input.proxyUrl,
-			status: "pending",
-		})
-		.returning({ id: instagramAccounts.id });
+		if (
+			service.maxAccountsPerUser > 0 &&
+			existing.length >= service.maxAccountsPerUser
+		) {
+			throw new Error(
+				`Account limit reached (${service.maxAccountsPerUser} per user)`,
+			);
+		}
 
-	const account = inserted[0];
-	if (!account) throw new Error("Could not create the account");
+		const inserted = await tx
+			.insert(instagramAccounts)
+			.values({
+				userId,
+				username: input.username,
+				credentials,
+				proxyUrl: input.proxyUrl,
+				status: "pending",
+			})
+			.returning({ id: instagramAccounts.id });
 
-	await db.insert(growthSettings).values({
-		accountId: account.id,
-		enabled: true,
-		mode: "hashtag_engagement",
-		likesPerDay: service.defaultLikesPerDay,
-		followsPerDay: service.defaultFollowsPerDay,
-		unfollowsPerDay: service.defaultUnfollowsPerDay,
-		commentsPerDay: service.defaultCommentsPerDay,
-		// Match the growth-friendly defaults of hashtag_engagement.py.
-		followPercentage: 100,
-		commentPercentage: 75,
-		maxFollowDifference: 5000,
-		maxPostAgeDays: 14,
+		const created = inserted[0];
+		if (!created) throw new Error("Could not create the account");
+
+		await tx.insert(growthSettings).values({
+			accountId: created.id,
+			enabled: true,
+			mode: "hashtag_engagement",
+			likesPerDay: service.defaultLikesPerDay,
+			followsPerDay: service.defaultFollowsPerDay,
+			unfollowsPerDay: service.defaultUnfollowsPerDay,
+			commentsPerDay: service.defaultCommentsPerDay,
+			// Match the growth-friendly defaults of hashtag_engagement.py.
+			followPercentage: 100,
+			commentPercentage: 75,
+			maxFollowDifference: 5000,
+			maxPostAgeDays: 14,
+		});
+
+		return created;
 	});
 
 	// Ask the worker to verify the credentials straight away.
@@ -257,6 +277,12 @@ export async function updateAccount(
 				.onConflictDoNothing();
 		}
 	});
+
+	// Callers cannot be trusted to cancel first; pausing the account must stop
+	// a run that is already in flight.
+	if (input.status === "paused") {
+		await cancelActiveJobsForAccount(userId, input.accountId);
+	}
 }
 
 export async function updateAccountPassword(
@@ -282,6 +308,11 @@ export async function updateAccountPassword(
 
 	if (updated.length === 0) throw new Error("Account not found");
 
+	// A run already in flight holds a session created with the old password.
+	// Stop it rather than letting it finish and mark the account healthy
+	// while the new password is still unverified.
+	await cancelActiveJobsForAccount(userId, input.accountId);
+
 	// A new password must be verified immediately, otherwise the account stays
 	// "pending" and the scheduler never picks it up again.
 	await enqueueJob(userId, input.accountId, "login_check");
@@ -291,6 +322,11 @@ export async function deleteAccount(
 	userId: string,
 	accountId: string,
 ): Promise<void> {
+	// Stop in-flight work first. The delete cascades the job rows, so without
+	// this the worker's cancellation poll would suddenly see no job and keep
+	// performing live actions with the deleted account's session.
+	await cancelActiveJobsForAccount(userId, accountId);
+
 	const db = getDb();
 	await db
 		.delete(instagramAccounts)

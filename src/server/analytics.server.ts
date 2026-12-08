@@ -1,6 +1,8 @@
 import { and, count, eq, gte, inArray } from "drizzle-orm";
 import type { ActivityLog, Job } from "@/db";
 import { activityLogs, getDb, jobChallenges } from "@/db";
+import { dayInTimeZone } from "@/lib/timezone";
+import { requireOwnedAccount } from "./access.server";
 import { type AccountSummary, listAccounts } from "./accounts.server";
 import { listJobsForUser } from "./jobs.server";
 import {
@@ -64,6 +66,7 @@ function accumulate(totals: Totals, row: DailyStatRow): Totals {
 export function buildSeries(
 	rows: Array<DailyStatRow>,
 	days: number,
+	timeZone = "UTC",
 ): DaySeries[] {
 	const byDay = new Map<string, DaySeries>();
 	for (const row of rows) {
@@ -89,9 +92,10 @@ export function buildSeries(
 
 	const series: DaySeries[] = [];
 	for (let index = days - 1; index >= 0; index -= 1) {
-		const day = new Date(Date.now() - index * 24 * 60 * 60 * 1000)
-			.toISOString()
-			.slice(0, 10);
+		const day = dayInTimeZone(
+			new Date(Date.now() - index * 24 * 60 * 60 * 1000),
+			timeZone,
+		);
 		series.push(
 			byDay.get(day) ?? {
 				day,
@@ -152,22 +156,42 @@ export async function getDashboard(
 		offset: (page - 1) * pageSize,
 	});
 
-	const today = new Date().toISOString().slice(0, 10);
+	const now = new Date();
+	const sevenDaysAgoAt = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+	const todayByAccount = new Map(
+		accounts.map((account) => [
+			account.id,
+			dayInTimeZone(now, account.timezone),
+		]),
+	);
+	const sevenDaysAgoByAccount = new Map(
+		accounts.map((account) => [
+			account.id,
+			dayInTimeZone(sevenDaysAgoAt, account.timezone),
+		]),
+	);
 	const todayTotals = emptyTotals();
 	const last7 = emptyTotals();
 	const last30 = emptyTotals();
-	const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
-		.toISOString()
-		.slice(0, 10);
 
 	for (const row of daily) {
 		accumulate(last30, row);
+		const today = todayByAccount.get(row.accountId) ?? dayInTimeZone(now);
+		const sevenDaysAgo =
+			sevenDaysAgoByAccount.get(row.accountId) ?? dayInTimeZone(sevenDaysAgoAt);
 		if (row.day >= sevenDaysAgo) accumulate(last7, row);
 		if (row.day === today) accumulate(todayTotals, row);
 	}
 
+	// A job waiting for a verification code or a security check is still
+	// active: the dashboard must keep polling quickly so the banner appears
+	// promptly instead of after the idle interval.
 	const activeJobs = jobs.filter(
-		(job) => job.status === "queued" || job.status === "running",
+		(job) =>
+			job.status === "queued" ||
+			job.status === "running" ||
+			job.status === "awaiting_code" ||
+			job.status === "security_check",
 	);
 
 	// A running job with a challenge row means the worker is waiting in a
@@ -203,10 +227,13 @@ export async function getDashboard(
 			}
 		: null;
 
+	const zones = new Set(accounts.map((account) => account.timezone));
+	const seriesTimeZone = zones.size === 1 ? ([...zones][0] ?? "UTC") : "UTC";
+
 	return {
 		accounts,
 		totals: { today: todayTotals, last7, last30 },
-		series: buildSeries(daily, 14),
+		series: buildSeries(daily, 14, seriesTimeZone),
 		recentLogs,
 		recentLogsTotal,
 		recentLogsPage: page,
@@ -287,6 +314,9 @@ export async function getAnalytics(
 
 	let targetCounts: AnalyticsData["targetCounts"] = null;
 	if (options.accountId) {
+		// resolveActiveTargets only takes an account id, so check ownership
+		// here instead of trusting the id from the query string.
+		await requireOwnedAccount(userId, options.accountId);
 		const resolved = await resolveActiveTargets(options.accountId);
 		targetCounts = {
 			hashtags: resolved.hashtags.length,
@@ -295,8 +325,12 @@ export async function getAnalytics(
 		};
 	}
 
+	const selected = options.accountId
+		? accounts.find((account) => account.id === options.accountId)
+		: undefined;
+
 	return {
-		series: buildSeries(daily, days),
+		series: buildSeries(daily, days, selected?.timezone ?? "UTC"),
 		totals,
 		accounts,
 		breakdown,

@@ -1,8 +1,9 @@
-import { and, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, eq, inArray, lte, ne, sql } from "drizzle-orm";
 
 import {
 	accountStatsDaily,
 	getDb,
+	growthSettings,
 	instagramAccounts,
 	type Job,
 	type JsonObject,
@@ -10,6 +11,8 @@ import {
 	jobs,
 	type Transaction,
 } from "@/db";
+import { dayInTimeZone } from "@/lib/timezone";
+import { closeBrowserView } from "./browser-view.server";
 import { logActivity } from "./logs.server";
 
 export type JobStats = {
@@ -35,10 +38,6 @@ export type JobReport = {
 	result?: JsonObject;
 };
 
-function todayUtc(): string {
-	return new Date().toISOString().slice(0, 10);
-}
-
 async function upsertDailyStats(
 	tx: Transaction,
 	params: {
@@ -51,6 +50,13 @@ async function upsertDailyStats(
 	},
 ) {
 	const { stats } = params;
+	const [settings] = await tx
+		.select({ timezone: growthSettings.timezone })
+		.from(growthSettings)
+		.where(eq(growthSettings.accountId, params.accountId))
+		.limit(1);
+	const day = dayInTimeZone(new Date(), settings?.timezone ?? "UTC");
+
 	const set: Record<string, unknown> = {
 		likes: sql`${accountStatsDaily.likes} + ${stats.likes ?? 0}`,
 		follows: sql`${accountStatsDaily.follows} + ${stats.follows ?? 0}`,
@@ -70,7 +76,7 @@ async function upsertDailyStats(
 		.values({
 			userId: params.userId,
 			accountId: params.accountId,
-			day: todayUtc(),
+			day,
 			likes: stats.likes ?? 0,
 			follows: stats.follows ?? 0,
 			unfollows: stats.unfollows ?? 0,
@@ -92,10 +98,21 @@ async function upsertDailyStats(
 export async function applyJobSuccess(
 	job: Job,
 	report: JobReport,
+	workerName?: string,
 ): Promise<void> {
 	// A job the user canceled must not be flipped back to "succeeded" when the
 	// worker finishes tearing down the browser a moment later.
 	if (job.status === "canceled") return;
+	// Ignore a late report from a worker whose lock expired and whose job was
+	// already requeued (possibly claimed by another worker).
+	if (workerName && job.lockedBy && job.lockedBy !== workerName) return;
+	if (
+		job.status !== "running" &&
+		job.status !== "awaiting_code" &&
+		job.status !== "security_check"
+	) {
+		return;
+	}
 
 	const db = getDb();
 	const stats = report.stats ?? {};
@@ -112,7 +129,16 @@ export async function applyJobSuccess(
 				error: null,
 				result: { ...(report.result ?? {}), stats },
 			})
-			.where(and(eq(jobs.id, job.id), ne(jobs.status, "canceled")))
+			.where(
+				and(
+					eq(jobs.id, job.id),
+					// Re-check the live row instead of trusting the snapshot:
+					// a cancel, a stale requeue or another worker's completion
+					// may have landed since the worker report arrived.
+					inArray(jobs.status, ["running", "awaiting_code", "security_check"]),
+					...(workerName ? [eq(jobs.lockedBy, workerName)] : []),
+				),
+			)
 			.returning({ id: jobs.id });
 		if (updated.length === 0) return;
 		applied = true;
@@ -146,9 +172,14 @@ export async function applyJobSuccess(
 				...(typeof report.posts === "number" ? { posts: report.posts } : {}),
 				...(report.profileFetched
 					? {
-							fullName: report.fullName ?? null,
-							bio: report.bio ?? null,
-							profilePicUrl: report.profilePicUrl ?? null,
+							// Instagram does not always render every field. Only
+							// overwrite what the worker actually read, otherwise a
+							// partial page load would erase a good bio or avatar.
+							...(report.fullName ? { fullName: report.fullName } : {}),
+							...(report.bio ? { bio: report.bio } : {}),
+							...(report.profilePicUrl
+								? { profilePicUrl: report.profilePicUrl }
+								: {}),
 							profileSyncedAt: new Date(),
 						}
 					: {}),
@@ -171,12 +202,41 @@ export async function applyJobSuccess(
 	// The worker may have stored an in-progress challenge while it waited in
 	// the visible browser; the job is done, so the marker must not linger.
 	await db.delete(jobChallenges).where(eq(jobChallenges.jobId, job.id));
+	closeBrowserView(job.id);
 
 	// A successful login check proves the account's human check is resolved.
-	// Release any older parked run for the same account so its stale card does
-	// not keep asking for a check that is already done.
+	// Release older parked runs for the same account. A run parked during its
+	// login (progress <= 30) never performed any actions, so it can start
+	// again automatically; a run parked later is canceled instead of repeating
+	// work it already did.
 	if (job.type === "login_check") {
 		const parked = await db
+			.update(jobs)
+			.set({
+				status: "queued",
+				error: null,
+				progress: 0,
+				attempts: 0,
+				verificationCode: null,
+				verificationRequestedAt: null,
+				lockedAt: null,
+				lockedBy: null,
+				startedAt: null,
+				finishedAt: null,
+				scheduledFor: new Date(),
+				updatedAt: new Date(),
+			})
+			.where(
+				and(
+					eq(jobs.accountId, job.accountId),
+					eq(jobs.status, "security_check"),
+					lte(jobs.progress, 30),
+					ne(jobs.id, job.id),
+				),
+			)
+			.returning({ id: jobs.id });
+
+		const canceled = await db
 			.update(jobs)
 			.set({
 				status: "canceled",
@@ -190,15 +250,18 @@ export async function applyJobSuccess(
 				and(
 					eq(jobs.accountId, job.accountId),
 					eq(jobs.status, "security_check"),
+					sql`${jobs.progress} > 30`,
 					ne(jobs.id, job.id),
 				),
 			)
 			.returning({ id: jobs.id });
-		if (parked.length > 0) {
+
+		const released = [...parked, ...canceled];
+		if (released.length > 0) {
 			await db.delete(jobChallenges).where(
 				inArray(
 					jobChallenges.jobId,
-					parked.map((row) => row.id),
+					released.map((row) => row.id),
 				),
 			);
 		}
@@ -218,9 +281,22 @@ export async function applyJobSuccess(
 export async function applyJobFailure(
 	job: Job,
 	message: string,
+	workerName?: string,
 ): Promise<"queued" | "failed"> {
 	// The user canceled the job; do not retry it or mark it failed.
 	if (job.status === "canceled") return "failed";
+	// A stale worker must not retry/fail a job that was requeued and claimed
+	// elsewhere, and a report for an already-terminal job is a no-op.
+	if (workerName && job.lockedBy && job.lockedBy !== workerName) {
+		return "failed";
+	}
+	if (
+		job.status !== "running" &&
+		job.status !== "awaiting_code" &&
+		job.status !== "security_check"
+	) {
+		return "failed";
+	}
 
 	const db = getDb();
 	const canRetry = job.attempts < job.maxAttempts;
@@ -238,10 +314,17 @@ export async function applyJobFailure(
 				scheduledFor: new Date(Date.now() + backoffMs),
 				updatedAt: new Date(),
 			})
-			.where(and(eq(jobs.id, job.id), ne(jobs.status, "canceled")))
+			.where(
+				and(
+					eq(jobs.id, job.id),
+					inArray(jobs.status, ["running", "awaiting_code", "security_check"]),
+					...(workerName ? [eq(jobs.lockedBy, workerName)] : []),
+				),
+			)
 			.returning({ id: jobs.id });
 		if (retried.length === 0) return "failed";
 		await db.delete(jobChallenges).where(eq(jobChallenges.jobId, job.id));
+		closeBrowserView(job.id);
 		await logActivity({
 			userId: job.userId,
 			accountId: job.accountId,
@@ -262,15 +345,29 @@ export async function applyJobFailure(
 				updatedAt: new Date(),
 				error: trimmed,
 			})
-			.where(and(eq(jobs.id, job.id), ne(jobs.status, "canceled")))
+			.where(
+				and(
+					eq(jobs.id, job.id),
+					inArray(jobs.status, ["running", "awaiting_code", "security_check"]),
+					...(workerName ? [eq(jobs.lockedBy, workerName)] : []),
+				),
+			)
 			.returning({ id: jobs.id });
 		if (updated.length === 0) return;
 		applied = true;
 
+		// A failure must not un-pause an account the user deliberately
+		// stopped; only active/verification states become "error".
+		const [current] = await tx
+			.select({ status: instagramAccounts.status })
+			.from(instagramAccounts)
+			.where(eq(instagramAccounts.id, job.accountId))
+			.limit(1);
+
 		await tx
 			.update(instagramAccounts)
 			.set({
-				status: "error",
+				status: current?.status === "paused" ? "paused" : "error",
 				lastError: trimmed,
 				lastRunAt: new Date(),
 				updatedAt: new Date(),
@@ -287,6 +384,7 @@ export async function applyJobFailure(
 	if (!applied) return "failed";
 
 	await db.delete(jobChallenges).where(eq(jobChallenges.jobId, job.id));
+	closeBrowserView(job.id);
 
 	await logActivity({
 		userId: job.userId,

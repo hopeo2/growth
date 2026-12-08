@@ -99,7 +99,28 @@ def is_private_profile(browser, logger, following=True):
         user = None
 
     if not user:
-        logger.warning("Unable to determine if the profile is private")
+        # Modern profile pages omit the embedded JSON blob. Fall back to the
+        # markers Instagram renders for a private account so the caller can
+        # skip it without scrolling an empty grid for every follower.
+        try:
+            source = (browser.page_source or "").lower()
+        except Exception:
+            source = ""
+        if (
+            "this account is private" in source
+            or "account is private" in source
+            or "profile is private" in source
+            or "این حساب خصوصی است" in source
+            or "این حساب کاربری خصوصی" in source
+            or "حساب خصوصی" in source
+            or '"is_private":true' in source
+            or '"is_private": true' in source
+        ):
+            logger.info("Detected a private profile from the page contents")
+            return True
+        # Modern pages never expose the JSON blob, so "unknown" is the normal
+        # case and must not flood the activity log for every checked target.
+        logger.debug("Unable to determine if the profile is private")
         return None
 
     is_private = user["is_private"]
